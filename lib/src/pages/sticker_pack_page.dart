@@ -39,6 +39,7 @@ class StickerPackPage extends StatefulWidget {
 
 class StickerPackPageState extends State<StickerPackPage> {
   bool _importing = false;
+  bool _sendingToWhatsapp = false;
   final Set<int> _selectedIndices = <int>{};
   bool _isReorderMode = false;
   final GlobalKey<NestedScrollViewState> _nestedKey = GlobalKey<NestedScrollViewState>();
@@ -50,8 +51,24 @@ class StickerPackPageState extends State<StickerPackPage> {
     super.initState();
     _audioSub = AudioService.playerStream.listen((state) {
       if (!mounted) return;
-      setState(() => _audioPlayback = state);
+      // Only rebuild the sticker grid when playing state or active track actually changes
+      // (avoid rebuilding animated WebP thumbnails on every 40 ms position tick).
+      if (state.isPlaying != _audioPlayback.isPlaying || state.path != _audioPlayback.path) {
+        setState(() => _audioPlayback = state);
+      }
     });
+  }
+
+  Future<void> _sendToWhatsapp() async {
+    if (_sendingToWhatsapp) return;
+    setState(() => _sendingToWhatsapp = true);
+    try {
+      await sendToWhatsappWithErrorHandling(widget.pack, context);
+    } finally {
+      if (mounted) {
+        setState(() => _sendingToWhatsapp = false);
+      }
+    }
   }
 
   @override
@@ -543,10 +560,16 @@ class StickerPackPageState extends State<StickerPackPage> {
                                 Expanded(
                                   flex: 2,
                                   child: FilledButton(
-                                    onPressed: widget.pack.stickers.length < 3
+                                    onPressed: (widget.pack.stickers.length < 3 || _sendingToWhatsapp)
                                         ? null
-                                        : () => sendToWhatsappWithErrorHandling(widget.pack, context),
-                                    child: Text(AppLocalizations.of(context)!.addToWhatsapp),
+                                        : _sendToWhatsapp,
+                                    child: _sendingToWhatsapp
+                                        ? const SizedBox(
+                                            width: 18,
+                                            height: 18,
+                                            child: CircularProgressIndicator(strokeWidth: 2),
+                                          )
+                                        : Text(AppLocalizations.of(context)!.addToWhatsapp),
                                   ),
                                 ),
                               ],

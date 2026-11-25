@@ -40,16 +40,18 @@ class StickerThumbnail extends StatelessWidget {
   }
 
   Widget _buildImage(BuildContext context, double? w, double? h) {
+    final isWebp = file.path.toLowerCase().endsWith('.webp');
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    // WhatsApp stickers are standard 512x512.
-    // Calculate decode size based on physical display pixels.
-    // Setting only cacheWidth preserves the image's aspect ratio.
+    // Avoid cacheWidth/cacheHeight on WebP stickers: Android's ImageDecoder + Flutter GPU
+    // texture resizing can corrupt animated WebP frames. Stickers are already capped at 512x512.
     int? cacheW;
     int? cacheH;
-    if (w != null && w.isFinite && w > 0) {
-      cacheW = (w * dpr).round().clamp(1, 512);
-    } else if (h != null && h.isFinite && h > 0) {
-      cacheH = (h * dpr).round().clamp(1, 512);
+    if (!isWebp) {
+      if (w != null && w.isFinite && w > 0) {
+        cacheW = (w * dpr).round().clamp(1, 512);
+      } else if (h != null && h.isFinite && h > 0) {
+        cacheH = (h * dpr).round().clamp(1, 512);
+      }
     }
 
     return RepaintBoundary(
@@ -62,6 +64,7 @@ class StickerThumbnail extends StatelessWidget {
           fit: BoxFit.contain,
           cacheWidth: cacheW,
           cacheHeight: cacheH,
+          gaplessPlayback: true,
           filterQuality: FilterQuality.medium,
           errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
         ),

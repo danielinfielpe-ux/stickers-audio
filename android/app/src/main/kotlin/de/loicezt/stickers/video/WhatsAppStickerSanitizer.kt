@@ -48,6 +48,7 @@ object WhatsAppStickerSanitizer {
         )
     }
 
+    @Synchronized
     fun preparePack(
         traySourceFile: File,
         trayOutputFile: File,
@@ -326,13 +327,21 @@ object WhatsAppStickerSanitizer {
             if (!libWebP.nativeInitEncoder(STICKER_DIM, STICKER_DIM, makeConfig(q))) {
                 continue
             }
-            for (f in sampled) {
-                directBuf.clear()
-                directBuf.put(f.rgba)
-                directBuf.rewind()
-                libWebP.nativeAddFrame(directBuf, f.startMs)
+            val encoded = try {
+                for (f in sampled) {
+                    directBuf.clear()
+                    directBuf.put(f.rgba)
+                    directBuf.rewind()
+                    libWebP.nativeAddFrame(directBuf, f.startMs)
+                }
+                libWebP.nativeReleaseEncoder()
+            } catch (e: Exception) {
+                try {
+                    libWebP.nativeReleaseEncoder()
+                } catch (_: Exception) {
+                }
+                throw e
             }
-            val encoded = libWebP.nativeReleaseEncoder()
             if (encoded != null) {
                 last = encoded
                 if (encoded.size <= MAX_ANIMATED_BYTES) return encoded

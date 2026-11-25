@@ -8,6 +8,7 @@
 #include "src/webp/decode.h"
 #include "src/webp/demux.h"
 #include <cstring>
+#include <mutex>
 #include <vector>
 
 // Define a logging tag
@@ -30,6 +31,7 @@ struct EncoderState {
 // Use a static pointer to hold the state across JNI calls.
 // In a more complex app, you might pass a pointer back to Kotlin as a long.
 static EncoderState *state = nullptr;
+static std::mutex encoder_mutex;
 
 
 /**
@@ -246,9 +248,14 @@ Java_de_loicezt_stickers_video_LibWebP_nativeInitEncoder(
         jint height,
         jobject configJava) {
 
+    std::lock_guard<std::mutex> lock(encoder_mutex);
     if (state != nullptr) {
-        LOGE("Encoder already initialized. Please release it first.");
-        return JNI_FALSE;
+        LOGE("Encoder was still initialized; cleaning up previous instance.");
+        if (state->anim_encoder != nullptr) {
+            WebPAnimEncoderDelete(state->anim_encoder);
+        }
+        delete state;
+        state = nullptr;
     }
 
     state = new EncoderState();
@@ -404,6 +411,7 @@ Java_de_loicezt_stickers_video_LibWebP_nativeAddFrame(
         jobject frameBuffer,
         jint timestampMs) {
 
+    std::lock_guard<std::mutex> lock(encoder_mutex);
     if (state == nullptr || state->anim_encoder == nullptr) {
         LOGE("Cannot add frame. Encoder not initialized.");
         return;
@@ -461,7 +469,7 @@ Java_de_loicezt_stickers_video_LibWebP_nativeReleaseEncoder(
         JNIEnv *env,
         jobject /* this */) {
 
-
+    std::lock_guard<std::mutex> lock(encoder_mutex);
     if (state == nullptr) { /* ... error handling ... */ return nullptr; }
 
     // Finalize the animation with a valid strictly-greater end timestamp so the last frame

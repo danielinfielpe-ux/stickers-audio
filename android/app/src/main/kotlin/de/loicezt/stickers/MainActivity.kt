@@ -324,6 +324,27 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                "prepareBridgeWebp" -> {
+                    val args = call.arguments as Map<*, *>
+                    val sourcePath = args["sourcePath"] as String
+                    val outputPath = args["outputPath"] as String
+                    val durationMs = (args["durationMs"] as? Number)?.toInt() ?: 3000
+                    scope.launch {
+                        try {
+                            val resultPath = withContext(Dispatchers.IO) {
+                                WhatsAppStickerSanitizer.prepareForSoundBridge(
+                                    sourceFile = File(sourcePath),
+                                    outFile = File(outputPath),
+                                    durationMs = durationMs
+                                )
+                            }
+                            result.success(resultPath)
+                        } catch (e: Exception) {
+                            result.error("PREPARE_BRIDGE_WEBP_FAILED", e.message, null)
+                        }
+                    }
+                }
+
                 else -> result.notImplemented()
             }
         }

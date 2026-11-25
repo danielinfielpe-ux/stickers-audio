@@ -17,6 +17,7 @@ import 'package:stickers/src/dialogs/edit_sticker_dialog.dart';
 import 'package:stickers/src/dialogs/error_dialog.dart';
 import 'package:stickers/src/dialogs/export_pack_dialog.dart';
 import 'package:stickers/src/dialogs/export_sticker_dialog.dart';
+import 'package:stickers/src/dialogs/send_sound_sticker_dialog.dart';
 import 'package:stickers/src/globals.dart';
 import 'package:stickers/src/pages/crop_page.dart';
 import 'package:stickers/src/pages/default_page.dart';
@@ -262,6 +263,22 @@ class StickerPackPageState extends State<StickerPackPage> {
                           icon: const Icon(Icons.share),
                           onPressed: _exportSelectedStickers,
                         ),
+                        if (_selectedIndices.any((i) => widget.pack.stickers[i].hasAudio))
+                          IconButton(
+                            tooltip: AppLocalizations.of(context)!.sendWithSoundToWhatsApp,
+                            icon: const Icon(Icons.send),
+                            onPressed: () {
+                              AudioService.stop();
+                              final list = _selectedIndices
+                                  .map((i) => widget.pack.stickers[i])
+                                  .where((s) => s.hasAudio)
+                                  .toList();
+                              showDialog(
+                                context: context,
+                                builder: (_) => SendSoundStickerDialog(stickers: list),
+                              );
+                            },
+                          ),
                         IconButton(
                           tooltip: AppLocalizations.of(context)!.delete,
                           icon: const Icon(Icons.delete),
@@ -574,6 +591,23 @@ class StickerPackPageState extends State<StickerPackPage> {
                                 ),
                               ],
                             ),
+                            if (widget.pack.stickers.any((s) => s.hasAudio)) ...[
+                              const SizedBox(height: 8),
+                              FilledButton.tonalIcon(
+                                onPressed: () {
+                                  AudioService.stop();
+                                  final soundStickers = widget.pack.stickers.where((s) => s.hasAudio).toList();
+                                  showDialog(
+                                    context: context,
+                                    builder: (_) => SendSoundStickerDialog(stickers: soundStickers),
+                                  );
+                                },
+                                icon: const Icon(Icons.volume_up),
+                                label: Text(
+                                  '${AppLocalizations.of(context)!.sendWithSoundToWhatsApp} (${widget.pack.stickers.where((s) => s.hasAudio).length})',
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                 ),

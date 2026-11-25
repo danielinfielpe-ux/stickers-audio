@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stickers/src/audio/myinstants_service.dart';
 import 'package:stickers/src/audio/sound_encoding_planner.dart';
+import 'package:stickers/src/audio/whatsapp_bridge_service.dart';
 import 'package:stickers/src/data/sticker.dart';
 import 'package:stickers/src/globals.dart';
 
@@ -113,6 +114,14 @@ void main() {
       expect(soundBack.audioSource, '/tmp/packs/p1/1_audio.ogg');
       expect(soundBack.audioDurationMs, 58500);
       expect(soundBack.audioWaveform?.length, 64);
+    });
+  });
+
+  group('WhatsAppBridgeService', () {
+    test('normalizes bridge URLs cleanly', () {
+      expect(WhatsAppBridgeService.normalizeBaseUrl('192.168.1.50:3847/'), 'http://192.168.1.50:3847');
+      expect(WhatsAppBridgeService.normalizeBaseUrl('https://bridge.local:8443///'), 'https://bridge.local:8443');
+      expect(() => WhatsAppBridgeService.normalizeBaseUrl('   '), throwsFormatException);
     });
   });
 }

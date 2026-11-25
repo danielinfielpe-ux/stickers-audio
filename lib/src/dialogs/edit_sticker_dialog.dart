@@ -10,6 +10,7 @@ import 'package:stickers/src/data/load_store.dart';
 import 'package:stickers/src/data/sticker.dart';
 import 'package:stickers/src/data/sticker_pack.dart';
 import 'package:stickers/src/dialogs/export_sticker_dialog.dart';
+import 'package:stickers/src/dialogs/send_sound_sticker_dialog.dart';
 import 'package:stickers/src/pages/crop_page.dart';
 import 'package:stickers/src/util.dart';
 
@@ -175,6 +176,18 @@ class _EditStickerDialogState extends State<EditStickerDialog> {
                     ),
                   ],
                 ),
+              ),
+              const SizedBox(height: 8),
+              FilledButton.tonalIcon(
+                onPressed: () {
+                  AudioService.stop();
+                  showDialog(
+                    context: context,
+                    builder: (_) => SendSoundStickerDialog(stickers: [sticker]),
+                  );
+                },
+                icon: const Icon(Icons.send, size: 18),
+                label: Text(AppLocalizations.of(context)!.sendWithSoundToWhatsApp),
               ),
             ],
             Form(

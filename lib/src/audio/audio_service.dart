@@ -216,4 +216,17 @@ class AudioService {
   static Future<void> seek(int positionMs) => _methodChannel.invokeMethod<void>('audioSeek', {'positionMs': positionMs});
 
   static Future<void> stop() => _methodChannel.invokeMethod<void>('audioStop');
+
+  static Future<String> prepareBridgeWebp({
+    required String sourcePath,
+    required String outputPath,
+    required int durationMs,
+  }) async {
+    final res = await _methodChannel.invokeMethod<String>('prepareBridgeWebp', {
+      'sourcePath': sourcePath,
+      'outputPath': outputPath,
+      'durationMs': durationMs,
+    });
+    return res ?? sourcePath;
+  }
 }

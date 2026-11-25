@@ -52,6 +52,11 @@ class Settings {
   /// Where videos for animated stickers are picked from.
   late final videoInputMethod = _enum("videoInputMethod", VideoInputMethod.values, VideoInputMethod.ask);
 
+  /// Local Baileys sound-sticker bridge settings (optional, for sending real protobuf field 26 sound stickers).
+  late final bridgeUrl = _string("bridgeUrl", "");
+  late final bridgeToken = _string("bridgeToken", "");
+  late final bridgeTargetPhone = _string("bridgeTargetPhone", "");
+
   static const supportedLocales = ["en", "es", "fr", "de", "ru", "pt"];
 
   static String _systemLocale() =>

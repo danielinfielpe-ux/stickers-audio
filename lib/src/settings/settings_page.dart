@@ -6,6 +6,7 @@ import 'package:restart_app/restart_app.dart';
 import 'package:stickers/generated/intl/app_localizations.dart';
 import 'package:stickers/src/dialogs/accent_color_dialog.dart';
 import 'package:stickers/src/dialogs/edit_quickmode_defaults_dialog.dart';
+import 'package:stickers/src/dialogs/send_sound_sticker_dialog.dart';
 import 'package:stickers/src/globals.dart';
 import 'package:stickers/src/widgets/crop_aspect_ratio_selector.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -34,6 +35,7 @@ class SettingsPage extends StatelessWidget {
         settings.quickMode,
         settings.defaultTitle,
         settings.defaultAuthor,
+        settings.bridgeUrl,
       ]),
       builder: (context, _) => _build(context),
     );
@@ -104,6 +106,24 @@ class SettingsPage extends StatelessWidget {
                   onPressed: () => _showQuickModeDefaultsDialog(context),
                   child: Text(AppLocalizations.of(context)!.edit)),
             ),
+          ListTile(
+            onTap: () {
+              showDialog(
+                context: context,
+                builder: (_) => const SendSoundStickerDialog(),
+              );
+            },
+            leading: const Icon(Icons.surround_sound),
+            title: Text(AppLocalizations.of(context)!.soundBridgeSettings),
+            subtitle: Opacity(
+              opacity: .7,
+              child: Text(
+                settings.bridgeUrl.value.isNotEmpty
+                    ? settings.bridgeUrl.value
+                    : AppLocalizations.of(context)!.soundBridgeSettingsDetails,
+              ),
+            ),
+          ),
           ListTile(
             onTap: () {
               Navigator.of(context).pushNamed("/settings/fonts");

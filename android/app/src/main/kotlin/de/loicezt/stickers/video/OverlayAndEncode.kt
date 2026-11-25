@@ -169,6 +169,7 @@ class OverlayAndEncode {
                 val pixelBufferForReadback =
                     ByteBuffer.allocateDirect(OUTPUT_DIMENSION * OUTPUT_DIMENSION * 4)
 
+                var firstTimestampUs = -1L
                 var lastProcessedTimestampUs = -1L
                 val frameIntervalUs = 1_000_000L / targetFrameRate
 
@@ -216,8 +217,12 @@ class OverlayAndEncode {
                                 glProcessor.drawFrame(overlayBitmap)
                                 glProcessor.readPixels(pixelBufferForReadback)
 
+                                if (firstTimestampUs < 0L) {
+                                    firstTimestampUs = decoderBufferInfo.presentationTimeUs
+                                }
                                 val timestampMs =
-                                    (decoderBufferInfo.presentationTimeUs / 1000).toInt()
+                                    ((decoderBufferInfo.presentationTimeUs - firstTimestampUs) / 1000L)
+                                        .coerceAtLeast(0L).toInt()
                                 webpEncoder.nativeAddFrame(pixelBufferForReadback, timestampMs)
 
                                 currentFrame++

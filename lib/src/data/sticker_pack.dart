@@ -2,12 +2,14 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:image_editor/image_editor.dart';
+import 'package:flutter/services.dart';
 import 'package:stickers/src/data/load_store.dart';
 import 'package:stickers/src/data/sticker.dart';
 import 'package:stickers/src/data/storage.dart';
 import 'package:stickers/src/globals.dart';
 import 'package:whatsapp_stickers_plus/whatsapp_stickers.dart';
+
+const _waMethodChannel = MethodChannel('de.loicezt.stickers/methods');
 
 class StickerPack {
   String title;
@@ -31,28 +33,37 @@ class StickerPack {
   /// The tray icon generated for WhatsApp, which requires a 96x96 PNG.
   String get whatsappTrayPath => "$directory/whatsapp_tray.png";
 
+  /// Directory holding WhatsApp-pack-compliant copies (e.g. <= 10s animated WebP).
+  String get whatsappReadyDir => "$directory/wa_ready";
+
   Future<void> sendToWhatsapp() async {
     if (stickers.isEmpty) throw Exception("No stickers!");
 
-    ImageEditorOption scale = ImageEditorOption();
-    scale.addOption(const ScaleOption(96, 96));
-    scale.outputFormat = const OutputFormat.png();
-    final scaled = await ImageEditor.editFileImageAndGetFile(
-      file: File(trayIcon ?? stickers.first.source),
-      imageEditorOption: scale,
-    );
-    final File trayIconFile;
-    try {
-      trayIconFile = await scaled!.copy(whatsappTrayPath);
-    } finally {
-      await scaled?.delete();
+    final prepared = await _waMethodChannel.invokeMapMethod<String, dynamic>('prepareWhatsAppPack', {
+      'traySource': trayIcon ?? stickers.first.source,
+      'trayOutput': whatsappTrayPath,
+      'waReadyDir': whatsappReadyDir,
+      'animated': animated,
+      'stickerPaths': stickers.map((s) => s.source).toList(),
+    });
+
+    final trayPath = (prepared?['trayPath'] as String?) ?? whatsappTrayPath;
+    final sanitizedPaths = (prepared?['stickerPaths'] as List<dynamic>?)
+            ?.map((e) => e as String)
+            .toList() ??
+        stickers.map((s) => s.source).toList();
+    final repairedCount = (prepared?['repairedCount'] as num?)?.toInt() ?? 0;
+    final trimmedOver10s = (prepared?['trimmedOver10s'] as bool?) ?? false;
+
+    if (repairedCount > 0) {
+      debugPrint("Sanitized $repairedCount sticker(s) for WhatsApp pack (trimmedOver10s=$trimmedOver10s)");
     }
 
     var stickerPack = WhatsappStickers(
       identifier: id,
       name: title,
       publisher: author,
-      trayImageFileName: WhatsappStickerImage.fromFile(trayIconFile.path),
+      trayImageFileName: WhatsappStickerImage.fromFile(trayPath),
       imageDataVersion: imageDataVersion,
       publisherWebsite: publisherWebsite,
       privacyPolicyWebsite: privacyPolicyWebsite,
@@ -60,8 +71,9 @@ class StickerPack {
       animatedStickerPack: animated,
     );
 
-    for (final sticker in stickers) {
-      stickerPack.addSticker(sticker.getWhatsappStickerImage(), sticker.emojis);
+    for (int i = 0; i < stickers.length; i++) {
+      final path = i < sanitizedPaths.length ? sanitizedPaths[i] : stickers[i].source;
+      stickerPack.addSticker(WhatsappStickerImage.fromFile(path), stickers[i].emojis);
     }
 
     debugPrint("Adding $title ($id)  v=$imageDataVersion to Whatsapp");

@@ -21,8 +21,8 @@ class StickerEncodeSetting {
 }
 
 class SoundEncodingPlanner {
-  /// WhatsApp animated sticker limit in bytes (500 KiB).
-  static const int maxStickerBytes = 500 * 1024;
+  /// WhatsApp animated sticker limit in bytes (strict 500 KB).
+  static const int maxStickerBytes = 500 * 1000;
 
   /// Upper frame count budget so long clips stay smooth and fit within 500 KB.
   static const int maxFrames = 250;

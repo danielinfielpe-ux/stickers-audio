@@ -21,6 +21,10 @@ struct EncoderState {
     WebPConfig config;
     int frame_width = 0;
     int frame_height = 0;
+    int frame_count = 0;
+    int first_raw_timestamp_ms = -1;
+    int last_timestamp_ms = -1;
+    int last_delta_ms = 40;
 };
 
 // Use a static pointer to hold the state across JNI calls.
@@ -425,14 +429,28 @@ Java_de_loicezt_stickers_video_LibWebP_nativeAddFrame(
     // Import the RGBA data. The stride is the number of bytes per row.
     WebPPictureImportRGBA(&pic, pixels, state->frame_width * 4);
 
+    // Normalize timestamps to start at 0 and guarantee strictly increasing >= 16ms deltas
+    // (WhatsApp rejects animated WebP stickers with frame durations < 8ms).
+    int normalized_ts = 0;
+    if (state->frame_count == 0) {
+        state->first_raw_timestamp_ms = timestampMs;
+        normalized_ts = 0;
+    } else {
+        int relative = timestampMs - state->first_raw_timestamp_ms;
+        normalized_ts = relative > state->last_timestamp_ms + 16
+                ? relative
+                : state->last_timestamp_ms + 16;
+        state->last_delta_ms = normalized_ts - state->last_timestamp_ms;
+    }
+
     // 4. Add the picture to the animation encoder
-    //logWebPConfig(&state->config);
-    if (!WebPAnimEncoderAdd(state->anim_encoder, &pic, timestampMs, &state->config)) {
+    if (!WebPAnimEncoderAdd(state->anim_encoder, &pic, normalized_ts, &state->config)) {
         const char *error_string = getWebPErrorString(pic.error_code);
         LOGE("Failed to add frame to WebPAnimEncoder at timestamp %d. Error: %s (%d)",
-             timestampMs, error_string, pic.error_code);
+             normalized_ts, error_string, pic.error_code);
     } else {
-        LOGI("Added frame at Timestamp %d", timestampMs);
+        state->last_timestamp_ms = normalized_ts;
+        state->frame_count++;
     }
 
     WebPPictureFree(&pic); // Free the picture memory
@@ -446,8 +464,11 @@ Java_de_loicezt_stickers_video_LibWebP_nativeReleaseEncoder(
 
     if (state == nullptr) { /* ... error handling ... */ return nullptr; }
 
-    // Assemble the animation
-    WebPAnimEncoderAdd(state->anim_encoder, nullptr, 0, nullptr);
+    // Finalize the animation with a valid strictly-greater end timestamp so the last frame
+    // gets a proper duration (>= 16 ms) instead of failing with timestamp=0.
+    int final_ts = (state->last_timestamp_ms >= 0 ? state->last_timestamp_ms : 0) +
+                   (state->last_delta_ms >= 16 ? state->last_delta_ms : 40);
+    WebPAnimEncoderAdd(state->anim_encoder, nullptr, final_ts, nullptr);
     WebPData webp_data;
     WebPDataInit(&webp_data);
     if (!WebPAnimEncoderAssemble(state->anim_encoder, &webp_data)) {

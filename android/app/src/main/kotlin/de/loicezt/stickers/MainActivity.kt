@@ -14,6 +14,7 @@ import de.loicezt.stickers.video.LibWebP
 import de.loicezt.stickers.video.OverlayAndEncode
 import de.loicezt.stickers.video.VideoThumbnails
 import de.loicezt.stickers.video.WebPConfig
+import de.loicezt.stickers.video.WhatsAppStickerSanitizer
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -295,6 +296,32 @@ class MainActivity : FlutterActivity() {
                 "audioStop" -> {
                     audioPlayer.stop()
                     result.success(null)
+                }
+
+                "prepareWhatsAppPack" -> {
+                    val args = call.arguments as Map<*, *>
+                    val traySource = File(args["traySource"] as String)
+                    val trayOutput = File(args["trayOutput"] as String)
+                    val waReadyDir = File(args["waReadyDir"] as String)
+                    val animated = (args["animated"] as? Boolean) ?: false
+                    @Suppress("UNCHECKED_CAST")
+                    val stickerPaths = (args["stickerPaths"] as List<String>).map { File(it) }
+                    scope.launch {
+                        try {
+                            val prepared = withContext(Dispatchers.IO) {
+                                WhatsAppStickerSanitizer.preparePack(
+                                    traySourceFile = traySource,
+                                    trayOutputFile = trayOutput,
+                                    stickerFiles = stickerPaths,
+                                    waReadyDir = waReadyDir,
+                                    animated = animated
+                                ).toMap()
+                            }
+                            result.success(prepared)
+                        } catch (e: Exception) {
+                            result.error("PREPARE_WA_PACK_FAILED", e.message, null)
+                        }
+                    }
                 }
 
                 else -> result.notImplemented()

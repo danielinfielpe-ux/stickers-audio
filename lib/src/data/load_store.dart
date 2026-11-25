@@ -687,6 +687,7 @@ Future<void> _deleteUnusedFiles(StickerPack pack) async {
   final usedDirs = [
     for (final sticker in pack.stickers)
       if (sticker.editorData != null) "${_normalize(_editorAssetsPath(sticker.editorData!))}/",
+    "${_normalize(pack.whatsappReadyDir)}/",
   ];
 
   final dirs = <Directory>[];

@@ -10,7 +10,9 @@ enum StickerFormat {
   png('png', 'PNG'),
   webp('webp', 'WebP'),
   jpeg('jpg', 'JPEG'),
-  gif('gif', 'GIF');
+  gif('gif', 'GIF'),
+  mp4('mp4', 'MP4'),
+  soundBundle('zip', 'Sound Bundle (ZIP)');
 
   final String extension;
   final String label;
@@ -136,6 +138,8 @@ void _encodeWorker(_EncodeJob job) {
     StickerFormat.png => _PngFrameEncoder(job.frameCount),
     StickerFormat.jpeg => _JpegFrameEncoder(),
     StickerFormat.webp => _WebpFrameEncoder(),
+    StickerFormat.mp4 || StickerFormat.soundBundle =>
+      throw UnsupportedError('${job.format} must be exported via convertStickers'),
   };
   var encoded = 0;
   frames.listen((message) {

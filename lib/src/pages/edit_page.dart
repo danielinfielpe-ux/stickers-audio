@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:developer';
 import 'dart:io';
@@ -9,11 +10,15 @@ import 'package:flutter/services.dart';
 import 'package:image_editor/image_editor.dart';
 import 'package:matrix_gesture_detector/matrix_gesture_detector.dart';
 import 'package:stickers/generated/intl/app_localizations.dart';
+import 'package:stickers/src/audio/audio_service.dart';
+import 'package:stickers/src/audio/sound_encoding_planner.dart';
 import 'package:stickers/src/checker_painter.dart';
 import 'package:stickers/src/data/editor_data.dart';
 import 'package:stickers/src/data/load_store.dart';
 import 'package:stickers/src/data/sticker_render.dart';
 import 'package:stickers/src/data/sticker_pack.dart';
+import 'package:stickers/src/data/storage.dart';
+import 'package:stickers/src/dialogs/audio_attach_sheet.dart';
 import 'package:stickers/src/dialogs/confirm_leave_dialog.dart';
 import 'package:stickers/src/dialogs/edit_text_dialog.dart';
 import 'package:stickers/src/dialogs/error_dialog.dart';
@@ -39,8 +44,24 @@ class EditPage extends StatefulWidget {
   final int index;
   final String? editorData;
   final bool returnResult;
+  final String? originalAudioSource;
+  final int? originalAudioStartMs;
+  final int? originalAudioEndMs;
+  final bool autoAttachAudio;
 
-  const EditPage(this.pack, this.index, this.mediaType, {super.key, this.mediaPath, this.editorData, this.returnResult = false});
+  const EditPage(
+    this.pack,
+    this.index,
+    this.mediaType, {
+    super.key,
+    this.mediaPath,
+    this.editorData,
+    this.returnResult = false,
+    this.originalAudioSource,
+    this.originalAudioStartMs,
+    this.originalAudioEndMs,
+    this.autoAttachAudio = false,
+  });
 
   static const routeName = "/edit";
 
@@ -67,6 +88,10 @@ class _EditPageState extends State<EditPage> {
   String? _message;
   double? _exportProgress;
   bool _isWebpVideo = false;
+  AttachedAudioDraft? _audioDraft;
+  bool _loadingAudio = false;
+  AudioPlaybackState _audioPlayback = const AudioPlaybackState();
+  StreamSubscription<AudioPlaybackState>? _audioSub;
 
   /// The sticker is 512x512 as opposed to the canvas, which is why we need a scale factor
   double scaleFactor = 0;
@@ -106,6 +131,74 @@ class _EditPageState extends State<EditPage> {
         setState(() {});
       });
     }
+    _audioSub = AudioService.playerStream.listen((state) {
+      if (!mounted) return;
+      setState(() => _audioPlayback = state);
+    });
+    _initAudio(data);
+  }
+
+  Future<void> _initAudio(EditorData? data) async {
+    if (widget.index == trayIndex || widget.returnResult) return;
+
+    String? audioPath;
+    String title = 'Audio';
+    int? startMs;
+    int? endMs;
+
+    if (data?.audioSource != null && File(data!.audioSource!).existsSync()) {
+      audioPath = data.audioSource!;
+      title = data.audioTitle ?? baseName(audioPath);
+      startMs = data.audioStartMs;
+      endMs = data.audioEndMs;
+    } else if (_editsExistingSticker) {
+      final existing = widget.pack.stickers[widget.index];
+      if (existing.audioSource != null && File(existing.audioSource!).existsSync()) {
+        audioPath = existing.audioSource!;
+        title = baseName(audioPath);
+        startMs = 0;
+        endMs = existing.audioDurationMs;
+      }
+    } else if (widget.autoAttachAudio &&
+        widget.originalAudioSource != null &&
+        File(widget.originalAudioSource!).existsSync()) {
+      audioPath = widget.originalAudioSource!;
+      title = baseName(audioPath);
+      startMs = widget.originalAudioStartMs;
+      endMs = widget.originalAudioEndMs;
+    }
+
+    if (audioPath == null) return;
+    if (mounted) setState(() => _loadingAudio = true);
+    try {
+      final probe = await AudioService.probeAudio(audioPath);
+      if (!probe.hasAudio || probe.durationMs < minSoundStickerMs) return;
+      final analysis = await AudioService.analyzeWaveform(audioPath, bars: 128);
+      final totalMs = max(probe.durationMs, analysis.durationMs);
+      final safeStart = (startMs ?? 0).clamp(0, max(0, totalMs - minSoundStickerMs)).toInt();
+      final desiredEnd = endMs ?? min(totalMs, safeStart + maxSoundStickerMs);
+      final safeEnd = desiredEnd
+          .clamp(
+            min(totalMs, safeStart + minSoundStickerMs),
+            min(totalMs, safeStart + maxSoundStickerMs),
+          )
+          .toInt();
+      if (!mounted) return;
+      setState(() {
+        _audioDraft = AttachedAudioDraft(
+          sourcePath: audioPath!,
+          title: title,
+          totalDurationMs: totalMs,
+          startMs: safeStart,
+          endMs: safeEnd,
+          waveform: analysis.waveform,
+        );
+      });
+    } catch (e) {
+      debugPrint("Could not initialize audio: $e");
+    } finally {
+      if (mounted) setState(() => _loadingAudio = false);
+    }
   }
 
   /// Returns null when the saved data can't be used.
@@ -140,6 +233,11 @@ class _EditPageState extends State<EditPage> {
 
   @override
   void dispose() {
+    _audioSub?.cancel();
+    AudioService.stop();
+    if (_audioDraft?.isTemporary == true) {
+      deleteTemporaryFile(_audioDraft!.sourcePath);
+    }
     _controller?.dispose();
     super.dispose();
   }
@@ -287,6 +385,11 @@ class _EditPageState extends State<EditPage> {
                 crossFadeState: _drawing ? CrossFadeState.showSecond : CrossFadeState.showFirst,
                 duration: Duration(milliseconds: 200));
 
+            final bool canAttachAudio = widget.index != trayIndex && !widget.returnResult;
+            final bool isAudioPlaying = _audioDraft != null &&
+                _audioPlayback.isPlaying &&
+                _audioPlayback.path == _audioDraft!.sourcePath;
+
             var editButtons = Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: Row(
@@ -295,17 +398,96 @@ class _EditPageState extends State<EditPage> {
                   Expanded(
                     child: FilledButton.tonalIcon(
                       onPressed: _addText,
-                      label: Text(AppLocalizations.of(context)!.addText),
+                      label: Text(AppLocalizations.of(context)!.addText, overflow: TextOverflow.ellipsis),
                       icon: Icon(Icons.format_size),
                     ),
                   ),
-                  SizedBox(width: 12),
+                  SizedBox(width: 8),
                   Expanded(
                     child: drawButton,
                   ),
+                  if (canAttachAudio) ...[
+                    SizedBox(width: 8),
+                    IconButton.filledTonal(
+                      tooltip: AppLocalizations.of(context)!.stickerAudio,
+                      style: _audioDraft != null
+                          ? IconButton.styleFrom(
+                              backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+                              foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
+                            )
+                          : null,
+                      onPressed: _exporting ? null : _openAudioSheet,
+                      icon: _loadingAudio
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Icon(_audioDraft != null ? Icons.volume_up : Icons.audiotrack),
+                    ),
+                  ],
                 ],
               ),
             );
+
+            final Widget audioPreviewBar = _audioDraft == null
+                ? const SizedBox.shrink()
+                : Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.secondaryContainer.withAlpha(150),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Row(
+                        children: [
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(isAudioPlaying ? Icons.pause_circle : Icons.play_circle),
+                            color: Theme.of(context).colorScheme.primary,
+                            onPressed: _toggleAudioPreview,
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: InkWell(
+                              onTap: _exporting ? null : _openAudioSheet,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    _audioDraft!.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context).textTheme.labelLarge,
+                                  ),
+                                  Text(
+                                    '${(_audioDraft!.selectedDurationMs / 1000).toStringAsFixed(1)}s · ${AppLocalizations.of(context)!.tapToTrimAudio}',
+                                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            tooltip: AppLocalizations.of(context)!.edit,
+                            icon: const Icon(Icons.tune, size: 20),
+                            onPressed: _exporting ? null : _openAudioSheet,
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            tooltip: AppLocalizations.of(context)!.removeAudio,
+                            icon: const Icon(Icons.close, size: 20),
+                            onPressed: _exporting ? null : _removeAudio,
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
 
             final imageDisplay = LayoutBuilder(builder: (context, constraints) {
               final newScaleFactor = constraints.biggest.width / 512;
@@ -500,6 +682,7 @@ class _EditPageState extends State<EditPage> {
                                   colorButtons,
                                   undoButtons,
                                   if (_drawing) SizedBox(height: 12),
+                                  audioPreviewBar,
                                   doneButton,
                                 ],
                               ),
@@ -527,6 +710,7 @@ class _EditPageState extends State<EditPage> {
                         imageDisplay,
                         undoButtons,
                         SizedBox(height: 12),
+                        audioPreviewBar,
                         doneButton,
                       ],
                     ),
@@ -603,10 +787,65 @@ class _EditPageState extends State<EditPage> {
     setState(() {});
   }
 
+  Future<void> _openAudioSheet() async {
+    await AudioService.stop();
+    if (!mounted) return;
+    final res = await showModalBottomSheet<Object?>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => AudioAttachSheet(
+        initialDraft: _audioDraft,
+        originalVideoPath: widget.originalAudioSource,
+        originalVideoStartMs: widget.originalAudioStartMs,
+        originalVideoEndMs: widget.originalAudioEndMs,
+      ),
+    );
+    if (!mounted) return;
+    if (res is RemoveAudioResult) {
+      _removeAudio();
+    } else if (res is AttachedAudioDraft) {
+      final old = _audioDraft;
+      if (old != null && old.isTemporary && old.sourcePath != res.sourcePath) {
+        deleteTemporaryFile(old.sourcePath);
+      }
+      setState(() => _audioDraft = res);
+    }
+  }
+
+  Future<void> _toggleAudioPreview() async {
+    final draft = _audioDraft;
+    if (draft == null) return;
+    if (_audioPlayback.isPlaying && _audioPlayback.path == draft.sourcePath) {
+      await AudioService.pause();
+    } else {
+      await AudioService.play(
+        draft.sourcePath,
+        startMs: draft.startMs,
+        endMs: draft.endMs,
+        loop: true,
+      );
+    }
+  }
+
+  void _removeAudio() {
+    AudioService.stop();
+    final old = _audioDraft;
+    if (old?.isTemporary == true) {
+      deleteTemporaryFile(old!.sourcePath);
+    }
+    setState(() => _audioDraft = null);
+  }
+
   Future<void> addSticker(BuildContext context, {bool replace = false}) async {
+    await AudioService.stop();
     setState(() {
       _exporting = true;
     });
+    String? tempEncodedAudioPath;
     try {
       // Make sure the canvas shows the current state before capturing it.
       await WidgetsBinding.instance.endOfFrame;
@@ -624,9 +863,32 @@ class _EditPageState extends State<EditPage> {
         if (!context.mounted) return;
         data = await exportAnimatedSticker(layers, context);
       }
+
+      EncodedAudioResult? encodedAudio;
+      if (_audioDraft != null && !widget.returnResult && widget.index != trayIndex) {
+        if (mounted) {
+          setState(() {
+            _message = AppLocalizations.of(context)!.encodingAudio;
+            _exportProgress = null;
+          });
+        }
+        encodedAudio = await AudioService.extractAudio(
+          inputPath: _audioDraft!.sourcePath,
+          outputBase: '$mediaCacheDir/audio_${uid()}',
+          startMs: _audioDraft!.startMs,
+          endMs: _audioDraft!.endMs,
+          leadMs: _audioDraft!.leadMs,
+        );
+        tempEncodedAudioPath = encodedAudio.outputPath;
+      }
+
       final editorData = EditorData(
         background: _source.path,
         layers: _layers.map((layer) => layer is TextLayer ? TextLayer(_normalized(layer.text), rbKey: _rbKey) : layer).toList(),
+        audioSource: encodedAudio != null ? encodedAudio.outputPath : null,
+        audioTitle: encodedAudio != null ? _audioDraft?.title : null,
+        audioStartMs: encodedAudio != null ? 0 : null,
+        audioEndMs: encodedAudio != null ? encodedAudio.durationMs : null,
       );
       if (widget.returnResult) {
         if (!context.mounted) return;
@@ -636,7 +898,15 @@ class _EditPageState extends State<EditPage> {
       if (widget.index == trayIndex) {
         await widget.pack.setTrayData(data);
       } else {
-        await addToPack(widget.pack, data, editorData: editorData, replace: replace ? widget.index : null);
+        await addToPack(
+          widget.pack,
+          data,
+          editorData: editorData,
+          replace: replace ? widget.index : null,
+          audioSource: encodedAudio?.outputPath,
+          audioDurationMs: encodedAudio?.durationMs,
+          audioWaveform: encodedAudio?.waveform,
+        );
       }
       if (!context.mounted) return;
       Navigator.of(context).pop();
@@ -653,6 +923,9 @@ class _EditPageState extends State<EditPage> {
             });
       }
     } finally {
+      if (tempEncodedAudioPath != null) {
+        await deleteTemporaryFile(tempEncodedAudioPath);
+      }
       if (mounted) {
         setState(() {
           _exporting = false;
@@ -767,68 +1040,77 @@ class _EditPageState extends State<EditPage> {
     final output = File("$mediaCacheDir/exported_${uid()}.webp");
     Stopwatch sw = Stopwatch()..start();
     Uint8List? data;
-    double quality = 60;
-    int fps = 24;
 
-    for (int attempt = 0; attempt < 3; attempt++) {
-      if (context.mounted) {
-        switch (attempt) {
-          case 0:
-            _message = AppLocalizations.of(context)!.firstAttempt;
-          case 1:
-            _message = AppLocalizations.of(context)!.secondAttempt;
-          case 2:
-            _message = AppLocalizations.of(context)!.thirdAttempt;
-        }
-      }
-      setState(() {});
-      var config = WebPConfig(
-        lossless: false,
-        quality: quality,
-        alphaCompression: 1,
-        method: 4,
-      );
-      await service.start(
-          videoFile: _source.path, overlayFile: out.path, outputFile: output.path, config: config, fps: fps);
-      await for (final update in service.progressStream) {
-        if (update.status == Status.SUCCESS) {
-          break;
-        } else if (update.status == Status.RUNNING) {
-          _exportProgress = update.progress;
-          setState(() {});
-        } else if (update.status == Status.FAILED) {
-          if (context.mounted) {
-            showDialog(
-              context: context,
-              builder: (context) {
-                return ErrorDialog(
-                  title: AppLocalizations.of(context)!.exportWebpFailed,
-                  message: AppLocalizations.of(context)!.exportWebpFailedMsg,
-                );
-              },
-            );
+    // Adaptive FPS/quality planner inspired by whatsapp-sound-sticker-bot (supports up to 60s under 500 KB)
+    final double clipSeconds = ((_controller?.value.duration.inMilliseconds ?? 0) / 1000.0).clamp(0.5, 60.0);
+    StickerEncodeSetting? setting = SoundEncodingPlanner.initialSetting(clipSeconds);
+    const int maxAttempts = 6;
+
+    try {
+      for (int attempt = 0; attempt < maxAttempts && setting != null; attempt++) {
+        if (context.mounted) {
+          if (attempt == 0) {
+            _message = "${AppLocalizations.of(context)!.firstAttempt} (${setting.fps} fps, q${setting.quality})";
+          } else if (attempt == maxAttempts - 1) {
+            _message = "${AppLocalizations.of(context)!.thirdAttempt} (${setting.fps} fps, q${setting.quality})";
+          } else {
+            _message = "${AppLocalizations.of(context)!.secondAttempt} (${setting.fps} fps, q${setting.quality})";
           }
         }
-      }
-      print("Exported WebP in ${sw.elapsedMilliseconds}ms");
-      data = await output.readAsBytes();
-      print("Output size: ${data.lengthInBytes / 1024}kiB");
-      if (data.lengthInBytes / 1024 < 500) {
-        break;
-      } else {
-        print("Result is ${data.lengthInBytes / 500 / 1024} times too big");
-        if (data.lengthInBytes / 1024 > 550) {
-          // If the sticker is really too large, the only solution is to drop frames
-          fps = (fps / (data.lengthInBytes / 1024) * 550).round();
+        setState(() {});
+        var config = WebPConfig(
+          lossless: false,
+          quality: setting.quality.toDouble(),
+          alphaCompression: 1,
+          method: 4,
+        );
+        await service.start(
+          videoFile: _source.path,
+          overlayFile: out.path,
+          outputFile: output.path,
+          config: config,
+          fps: setting.fps,
+        );
+        await for (final update in service.progressStream) {
+          if (update.status == Status.SUCCESS) {
+            break;
+          } else if (update.status == Status.RUNNING) {
+            _exportProgress = update.progress;
+            setState(() {});
+          } else if (update.status == Status.FAILED) {
+            if (context.mounted) {
+              showDialog(
+                context: context,
+                builder: (context) {
+                  return ErrorDialog(
+                    title: AppLocalizations.of(context)!.exportWebpFailed,
+                    message: AppLocalizations.of(context)!.exportWebpFailedMsg,
+                  );
+                },
+              );
+            }
+            throw Exception("Native WebP export failed");
+          }
         }
-        quality -= 20;
-        print("New configuration: q=$quality fps=$fps");
+        debugPrint("Exported WebP in ${sw.elapsedMilliseconds}ms (${setting.fps}fps q${setting.quality})");
+        data = await output.readAsBytes();
+        debugPrint("Output size: ${(data.lengthInBytes / 1024).toStringAsFixed(1)} KiB");
+        if (data.lengthInBytes <= SoundEncodingPlanner.maxStickerBytes) {
+          break;
+        }
+        setting = SoundEncodingPlanner.nextLighterSetting(
+          setting,
+          actualBytes: data.lengthInBytes,
+          durationSeconds: clipSeconds,
+        );
       }
+    } finally {
+      service.dispose();
+      try {
+        await output.delete();
+      } catch (_) {}
     }
-    try {
-      await output.delete();
-    } catch (_) {}
-    if (data!.lengthInBytes / 1024 > 500) {
+    if (data == null || data.lengthInBytes > SoundEncodingPlanner.maxStickerBytes) {
       if (!context.mounted) throw Exception();
       Navigator.of(context).pop();
       showDialog(

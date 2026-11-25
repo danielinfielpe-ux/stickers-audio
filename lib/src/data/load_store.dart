@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_archive/flutter_archive.dart';
 import 'package:image_editor/image_editor.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:stickers/src/audio/audio_service.dart';
+import 'package:stickers/src/audio/sound_bundle_exporter.dart';
 import 'package:stickers/src/data/sticker.dart';
 import 'package:stickers/src/data/sticker_encoding.dart';
 import 'package:stickers/src/data/sticker_pack.dart';
@@ -109,6 +111,23 @@ Future<Map<String, dynamic>?> _copyEditorData(
     await background.copy("${targetDir.path}/$backgroundName");
     data["background"] = pathFor(backgroundName);
 
+    if (data["audioSource"] != null) {
+      final audioFile = await _findEditorFile(
+        data["audioSource"],
+        assetsDir: Directory(_editorAssetsPath(editorDataPath)),
+        root: root,
+        absoluteAllowed: absoluteAllowed,
+        fallbackPrefix: "audio.",
+      );
+      if (audioFile != null) {
+        final audioName = "audio.${extensionOf(audioFile.path)}";
+        await audioFile.copy("${targetDir.path}/$audioName");
+        data["audioSource"] = pathFor(audioName);
+      } else {
+        data.remove("audioSource");
+      }
+    }
+
     await File("$targetBase.json").writeAsString(jsonEncode(data));
     return data;
   } catch (e) {
@@ -145,6 +164,16 @@ Future<File> createPackZip(StickerPack pack, Directory exportDir, {bool includeE
       final stickerJson = sticker.toJson()
         ..["source"] = "$i.webp"
         ..["editorData"] = null;
+      if (sticker.audioSource != null) {
+        final audioFile = File(sticker.audioSource!);
+        if (await audioFile.exists()) {
+          final audioName = "${i}_audio.${extensionOf(audioFile.path)}";
+          await audioFile.copy("${packDir.path}$audioName");
+          stickerJson["audioSource"] = audioName;
+        } else {
+          stickerJson.remove("audioSource");
+        }
+      }
       if (includeEditData && sticker.editorData != null) {
         final data = await _copyEditorData(
           sticker.editorData!,
@@ -271,6 +300,7 @@ Future<List<XFile>> convertStickers(
   Directory exportDir, {
   required StickerFormat format,
   String? packTitle,
+  int mp4BackgroundColor = 0xFF000000,
   void Function(double progress, int current)? onProgress,
 }) async {
   final List<XFile> files = [];
@@ -283,15 +313,42 @@ Future<List<XFile>> convertStickers(
     onProgress?.call(i / stickers.length, i + 1);
     if (!await File(sticker.source).exists()) continue;
 
+    final baseName = stickers.length == 1
+        ? "${cleanTitle}_sticker"
+        : "${cleanTitle}_sticker_${i + 1}";
+
+    if (format == StickerFormat.mp4) {
+      final targetFile = File("${exportDir.path}/$baseName.mp4");
+      await AudioService.exportSoundMp4(
+        stickerPath: sticker.source,
+        audioPath: sticker.audioSource,
+        outputPath: targetFile.path,
+        backgroundColor: mp4BackgroundColor,
+        durationMs: sticker.audioDurationMs,
+      );
+      onProgress?.call((i + 1) / stickers.length, i + 1);
+      files.add(XFile(targetFile.path));
+      continue;
+    }
+
+    if (format == StickerFormat.soundBundle) {
+      final zipFile = await SoundBundleExporter.createBundle(
+        sticker: sticker,
+        exportDir: exportDir,
+        baseNameWithoutExt: "${baseName}_stiksound",
+      );
+      onProgress?.call((i + 1) / stickers.length, i + 1);
+      files.add(XFile(zipFile.path));
+      continue;
+    }
+
     final convertedBytes = await convertSticker(
       sticker.source,
       format,
       onProgress: (progress) => onProgress?.call((i + progress) / stickers.length, i + 1),
     );
 
-    final fileName = stickers.length == 1
-        ? "${cleanTitle}_sticker.${format.extension}"
-        : "${cleanTitle}_sticker_${i + 1}.${format.extension}";
+    final fileName = "$baseName.${format.extension}";
 
     final targetFile = File("${exportDir.path}/$fileName");
     await targetFile.writeAsBytes(convertedBytes);
@@ -305,6 +362,12 @@ Future<void> deleteStickerFiles(Sticker sticker) async {
     final file = File(sticker.source);
     if (await file.exists()) {
       await file.delete();
+    }
+    if (sticker.audioSource != null) {
+      final audioFile = File(sticker.audioSource!);
+      if (await audioFile.exists()) {
+        await audioFile.delete();
+      }
     }
     if (sticker.editorData != null) {
       final editorFile = File(sticker.editorData!);
@@ -488,7 +551,23 @@ Future<void> _addImportedPack(StickerPack pack, {required String root}) async {
         );
         if (data != null) editorData = "${packDir.path}/$name.json";
       }
-      imported.add(Sticker(target.path, sticker.emojis.isEmpty ? ["❤"] : sticker.emojis, editorData));
+      String? audioTarget;
+      if (sticker.audioSource != null) {
+        final srcAudio = File(sticker.audioSource!);
+        if (await srcAudio.exists()) {
+          audioTarget = (await srcAudio.copy("${packDir.path}/${name}_audio.${extensionOf(srcAudio.path)}")).path;
+        }
+      }
+      imported.add(
+        Sticker(
+          target.path,
+          sticker.emojis.isEmpty ? ["❤"] : sticker.emojis,
+          editorData,
+          audioSource: audioTarget,
+          audioDurationMs: audioTarget != null ? sticker.audioDurationMs : null,
+          audioWaveform: audioTarget != null ? sticker.audioWaveform : null,
+        ),
+      );
     }
     if (imported.isEmpty) throw Exception("The pack contains no stickers");
     pack.stickers = imported;
@@ -600,6 +679,8 @@ Future<void> _deleteUnusedFiles(StickerPack pack) async {
     ...stickers,
     for (final sticker in pack.stickers)
       if (sticker.editorData != null) _normalize(sticker.editorData!),
+    for (final sticker in pack.stickers)
+      if (sticker.audioSource != null) _normalize(sticker.audioSource!),
     if (pack.trayIcon != null) _normalize(pack.trayIcon!),
     _normalize(pack.whatsappTrayPath),
   };
@@ -718,15 +799,28 @@ Future<Uint8List> _cropSticker(
 ///
 /// The background of [editorData] is copied next to the sticker. The caller
 /// keeps ownership of the original.
-Future<void> addToPack(StickerPack pack, Uint8List data, {EditorData? editorData, int? replace}) async {
+Future<void> addToPack(
+  StickerPack pack,
+  Uint8List data, {
+  EditorData? editorData,
+  int? replace,
+  String? audioSource,
+  int? audioDurationMs,
+  List<int>? audioWaveform,
+}) async {
   final dir = pack.directory;
   await Directory(dir).create(recursive: true);
   // This is enough to avoid filename collisions
   final filename = "${replace ?? pack.stickers.length}_${uid()}";
   final stickerFile = File("$dir/$filename.webp");
   File? editorDataFile;
+  File? savedAudioFile;
 
   try {
+    if (audioSource != null && await File(audioSource).exists()) {
+      final ext = extensionOf(audioSource);
+      savedAudioFile = await File(audioSource).copy("$dir/${filename}_audio.$ext");
+    }
     if (editorData != null) {
       final bgFile = File(editorData.background);
       if (!await bgFile.exists()) {
@@ -737,23 +831,56 @@ Future<void> addToPack(StickerPack pack, Uint8List data, {EditorData? editorData
       await bgFile.copy(backgroundPath);
       editorData.background = backgroundPath;
 
+      if (editorData.audioSource != null && await File(editorData.audioSource!).exists()) {
+        final rawAudioExt = extensionOf(editorData.audioSource!);
+        final editorAudioPath = "$dir/$filename/audio.$rawAudioExt";
+        await File(editorData.audioSource!).copy(editorAudioPath);
+        editorData.audioSource = editorAudioPath;
+      }
+
       editorDataFile = File("$dir/$filename.json");
       await editorDataFile.writeAsString(jsonEncode(editorData.toJson()), flush: true);
     }
     await stickerFile.writeAsBytes(data, flush: true);
   } catch (_) {
-    await deleteStickerFiles(Sticker(stickerFile.path, [], editorDataFile?.path ?? "$dir/$filename.json"));
+    await deleteStickerFiles(
+      Sticker(
+        stickerFile.path,
+        [],
+        editorDataFile?.path ?? "$dir/$filename.json",
+        audioSource: savedAudioFile?.path,
+      ),
+    );
     rethrow;
   }
 
   Sticker? replaced;
   if (replace != null) {
     final sticker = pack.stickers[replace];
-    replaced = Sticker(sticker.source, sticker.emojis, sticker.editorData);
+    replaced = Sticker(
+      sticker.source,
+      sticker.emojis,
+      sticker.editorData,
+      audioSource: sticker.audioSource,
+      audioDurationMs: sticker.audioDurationMs,
+      audioWaveform: sticker.audioWaveform,
+    );
     sticker.source = stickerFile.path;
     sticker.editorData = editorDataFile?.path;
+    sticker.audioSource = savedAudioFile?.path;
+    sticker.audioDurationMs = savedAudioFile != null ? audioDurationMs : null;
+    sticker.audioWaveform = savedAudioFile != null ? audioWaveform : null;
   } else {
-    pack.stickers.add(Sticker(stickerFile.path, ["❤"], editorDataFile?.path));
+    pack.stickers.add(
+      Sticker(
+        stickerFile.path,
+        ["❤"],
+        editorDataFile?.path,
+        audioSource: savedAudioFile?.path,
+        audioDurationMs: savedAudioFile != null ? audioDurationMs : null,
+        audioWaveform: savedAudioFile != null ? audioWaveform : null,
+      ),
+    );
   }
 
   await pack.onEdit();

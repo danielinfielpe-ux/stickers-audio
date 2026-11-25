@@ -143,6 +143,12 @@ class LibWebP {
      */
     external fun nativeEncodeStill(rgba: ByteArray, width: Int, height: Int, config: WebPConfig): ByteArray?
 
+    external fun nativeAnimDecoderCreate(data: ByteArray): Long
+    external fun nativeAnimDecoderInfo(handle: Long): IntArray?
+    external fun nativeAnimDecoderNext(handle: Long, outBuffer: ByteBuffer): Int
+    external fun nativeAnimDecoderReset(handle: Long)
+    external fun nativeAnimDecoderDestroy(handle: Long)
+
     companion object {
         init {
             System.loadLibrary("stickers")

@@ -6,6 +6,9 @@ import android.os.Bundle
 import android.os.Build
 import androidx.annotation.NonNull
 import androidx.annotation.RequiresApi
+import de.loicezt.stickers.audio.AudioEngine
+import de.loicezt.stickers.audio.NativeAudioPlayer
+import de.loicezt.stickers.audio.SoundStickerMp4Exporter
 import de.loicezt.stickers.video.CropAndScale
 import de.loicezt.stickers.video.LibWebP
 import de.loicezt.stickers.video.OverlayAndEncode
@@ -31,9 +34,11 @@ class MainActivity : FlutterActivity() {
     private val TRIM_CHANNEL_NAME = "de.loicezt.stickers/progress_trim"
     private val ECODE_CHANNEL_NAME = "de.loicezt.stickers/progress_encode"
     private val THUMBNAILS_CHANNEL_NAME = "de.loicezt.stickers/thumbnails"
+    private val AUDIO_PLAYER_CHANNEL_NAME = "de.loicezt.stickers/audio_player"
 
     private lateinit var cropAndScale: CropAndScale
     private lateinit var overlayAndEncode: OverlayAndEncode
+    private lateinit var audioPlayer: NativeAudioPlayer
     private val scope = CoroutineScope(
         Dispatchers.Main + SupervisorJob()
     )
@@ -80,6 +85,7 @@ class MainActivity : FlutterActivity() {
 
         cropAndScale = CropAndScale()
         overlayAndEncode = OverlayAndEncode()
+        audioPlayer = NativeAudioPlayer()
 
         // 1. Setup the MethodChannel to receive commands from Flutter
         MethodChannel(
@@ -169,6 +175,125 @@ class MainActivity : FlutterActivity() {
 
                 "cancelTrim" -> {
                     cropAndScale.cancel()
+                    result.success(null)
+                }
+
+                "probeAudio" -> {
+                    val args = call.arguments as Map<*, *>
+                    val path = args["path"] as String
+                    scope.launch {
+                        try {
+                            val probe = withContext(Dispatchers.IO) {
+                                AudioEngine.probeAudio(File(path)).toMap()
+                            }
+                            result.success(probe)
+                        } catch (e: Exception) {
+                            result.error("PROBE_AUDIO_FAILED", e.message, null)
+                        }
+                    }
+                }
+
+                "analyzeWaveform" -> {
+                    val args = call.arguments as Map<*, *>
+                    val path = args["path"] as String
+                    val bars = (args["bars"] as? Number)?.toInt() ?: AudioEngine.PREVIEW_WAVEFORM_BARS
+                    scope.launch {
+                        try {
+                            val data = withContext(Dispatchers.IO) {
+                                AudioEngine.analyzeWaveform(File(path), bars)
+                            }
+                            result.success(data)
+                        } catch (e: Exception) {
+                            result.error("WAVEFORM_FAILED", e.message, null)
+                        }
+                    }
+                }
+
+                "extractAudio" -> {
+                    val args = call.arguments as Map<*, *>
+                    val inputPath = args["inputPath"] as String
+                    val outputBase = args["outputBase"] as String
+                    val startMs = (args["startMs"] as Number).toLong()
+                    val endMs = (args["endMs"] as Number).toLong()
+                    val bitrateKbps = (args["bitrateKbps"] as? Number)?.toInt() ?: AudioEngine.DEFAULT_OPUS_KBPS
+                    val leadMs = (args["leadMs"] as? Number)?.toLong() ?: 0L
+                    scope.launch {
+                        try {
+                            val encoded = withContext(Dispatchers.IO) {
+                                AudioEngine.extractAndEncodeAudio(
+                                    inputFile = File(inputPath),
+                                    outputBaseNoExt = File(outputBase),
+                                    startMs = startMs,
+                                    endMs = endMs,
+                                    bitrateKbps = bitrateKbps,
+                                    leadMs = leadMs
+                                ).toMap()
+                            }
+                            result.success(encoded)
+                        } catch (e: Exception) {
+                            result.error("EXTRACT_AUDIO_FAILED", e.message, null)
+                        }
+                    }
+                }
+
+                "exportSoundMp4" -> {
+                    val args = call.arguments as Map<*, *>
+                    val stickerPath = args["stickerPath"] as String
+                    val audioPath = args["audioPath"] as? String
+                    val outputPath = args["outputPath"] as String
+                    val bgColor = (args["backgroundColor"] as? Number)?.toInt() ?: android.graphics.Color.BLACK
+                    val durationMs = (args["durationMs"] as? Number)?.toLong()
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                SoundStickerMp4Exporter.exportToMp4(
+                                    stickerFile = File(stickerPath),
+                                    audioFile = audioPath?.let { File(it) },
+                                    outputFile = File(outputPath),
+                                    backgroundColorArgb = bgColor,
+                                    durationMsOverride = durationMs
+                                )
+                            }
+                            result.success(outputPath)
+                        } catch (e: Exception) {
+                            result.error("EXPORT_MP4_FAILED", e.message, null)
+                        }
+                    }
+                }
+
+                "audioPlay" -> {
+                    val args = call.arguments as Map<*, *>
+                    val path = args["path"] as String
+                    val startMs = (args["startMs"] as? Number)?.toInt() ?: 0
+                    val endMs = (args["endMs"] as? Number)?.toInt()
+                    val loop = (args["loop"] as? Boolean) ?: false
+                    try {
+                        audioPlayer.play(path, startMs, endMs, loop)
+                        result.success(null)
+                    } catch (e: Exception) {
+                        result.error("AUDIO_PLAY_FAILED", e.message, null)
+                    }
+                }
+
+                "audioPause" -> {
+                    audioPlayer.pause()
+                    result.success(null)
+                }
+
+                "audioResume" -> {
+                    audioPlayer.resume()
+                    result.success(null)
+                }
+
+                "audioSeek" -> {
+                    val args = call.arguments as Map<*, *>
+                    val positionMs = (args["positionMs"] as Number).toInt()
+                    audioPlayer.seek(positionMs)
+                    result.success(null)
+                }
+
+                "audioStop" -> {
+                    audioPlayer.stop()
                     result.success(null)
                 }
 
@@ -279,11 +404,42 @@ class MainActivity : FlutterActivity() {
                 }
             }
         )
+        EventChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            AUDIO_PLAYER_CHANNEL_NAME
+        ).setStreamHandler(
+            object : EventChannel.StreamHandler {
+                private var eventScope: CoroutineScope? = null
+
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    if (events == null) return
+                    eventScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+                    eventScope?.launch {
+                        audioPlayer.state.collect { state ->
+                            events.success(state.toMap())
+                        }
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    eventScope?.cancel()
+                    eventScope = null
+                }
+            }
+        )
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        cropAndScale.release()
+        if (this::audioPlayer.isInitialized) {
+            audioPlayer.release()
+        }
+        if (this::cropAndScale.isInitialized) {
+            cropAndScale.release()
+        }
+        if (this::overlayAndEncode.isInitialized) {
+            overlayAndEncode.release()
+        }
         scope.cancel()
     }
 }

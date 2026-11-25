@@ -177,5 +177,22 @@
   "pngDescription": "Haute qualité, arrière-plan transparent",
   "webpDescription": "Léger, arrière-plan transparent",
   "jpegDescription": "Format universel, arrière-plan blanc",
-  "gifDescription": "Format universel, prend en charge les animations"
+  "gifDescription": "Format universel, prend en charge les animations",
+  "stickerAudio": "Audio du sticker",
+  "removeAudio": "Retirer",
+  "pickAudioFile": "Fichier audio",
+  "videoAudio": "Audio vidéo",
+  "selectAudioFile": "Sélectionner un fichier audio ou vidéo",
+  "myInstantsUrl": "URL MyInstants",
+  "noAudioTrackFound": "Aucune piste audio trouvée dans ce fichier",
+  "maxAudioDuration": "Durée max",
+  "audioLeadSync": "Décalage sync (+100 ms pour la lecture WhatsApp)",
+  "keepAudioOn": "Audio activé (appuyer pour couper)",
+  "keepAudioOff": "Audio coupé (appuyer pour inclure)",
+  "tapToTrimAudio": "Appuyer pour rogner (jusqu'à 60s)",
+  "encodingAudio": "Encodage audio (Ogg/Opus)...",
+  "mp4Description": "Vidéo carrée avec audio (jusqu'à 60s)",
+  "soundBundleDescription": "ZIP avec sticker WebP, audio Ogg/Opus et manifeste",
+  "mp4Background": "Arrière-plan",
+  "soundExportNote": "L'API officielle de packs WhatsApp n'importe que des WebP muets. Utilisez MP4 pour partager ou Sound Bundle (ZIP) pour les bots compatibles."
 }

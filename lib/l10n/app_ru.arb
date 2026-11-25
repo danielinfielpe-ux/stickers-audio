@@ -180,5 +180,22 @@
   "pngDescription": "Высокое качество, прозрачный фон",
   "webpDescription": "Малый размер, прозрачный фон",
   "jpegDescription": "Универсальный формат, белый фон",
-  "gifDescription": "Универсальный формат, поддерживает анимацию"
+  "gifDescription": "Универсальный формат, поддерживает анимацию",
+  "stickerAudio": "Аудио стикера",
+  "removeAudio": "Удалить",
+  "pickAudioFile": "Аудиофайл",
+  "videoAudio": "Аудио видео",
+  "selectAudioFile": "Выберите аудио- или видеофайл",
+  "myInstantsUrl": "Ссылка MyInstants",
+  "noAudioTrackFound": "В этом файле не найдена аудиодорожка",
+  "maxAudioDuration": "Макс. длина",
+  "audioLeadSync": "Смещение синхронизации (+100 мс для WhatsApp)",
+  "keepAudioOn": "Звук включён (нажмите, чтобы выключить)",
+  "keepAudioOff": "Звук выключен (нажмите, чтобы добавить)",
+  "tapToTrimAudio": "Нажмите для обрезки (до 60 с)",
+  "encodingAudio": "Кодирование аудио (Ogg/Opus)...",
+  "mp4Description": "Квадратное видео со звуком (до 60 с)",
+  "soundBundleDescription": "ZIP со стикером WebP, аудио Ogg/Opus и манифестом",
+  "mp4Background": "Фон",
+  "soundExportNote": "Официальный API наборов WhatsApp принимает только WebP без звука. Используйте MP4 или Sound Bundle (ZIP) для ботов и совместимых инструментов."
 }

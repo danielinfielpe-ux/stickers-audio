@@ -239,5 +239,22 @@
   "pngDescription": "High quality, transparent background",
   "webpDescription": "Lightweight, transparent background",
   "jpegDescription": "Universal format, white background",
-  "gifDescription": "Universal format, supports animation"
+  "gifDescription": "Universal format, supports animation",
+  "stickerAudio": "Sticker audio",
+  "removeAudio": "Remove",
+  "pickAudioFile": "Audio file",
+  "videoAudio": "Video audio",
+  "selectAudioFile": "Select audio or video file",
+  "myInstantsUrl": "MyInstants URL",
+  "noAudioTrackFound": "No audio track found in this file",
+  "maxAudioDuration": "Max length",
+  "audioLeadSync": "Sync offset (+100 ms for WhatsApp playback)",
+  "keepAudioOn": "Audio enabled (tap to mute)",
+  "keepAudioOff": "Audio muted (tap to include)",
+  "tapToTrimAudio": "Tap to trim (up to 60s)",
+  "encodingAudio": "Encoding audio (Ogg/Opus)...",
+  "mp4Description": "Square video with audio (up to 60s)",
+  "soundBundleDescription": "ZIP with WebP sticker, Ogg/Opus audio & manifest",
+  "mp4Background": "Background",
+  "soundExportNote": "WhatsApp's official pack API only imports silent WebP stickers. Use MP4 to share or try WhatsApp's gallery sticker creator, or Sound Bundle (ZIP) for bots and compatible tools."
 }

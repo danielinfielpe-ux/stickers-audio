@@ -304,6 +304,10 @@ class EditArguments {
   StickerMediaType type;
   String? editorData;
   bool returnResult;
+  String? originalAudioSource;
+  int? originalAudioStartMs;
+  int? originalAudioEndMs;
+  bool autoAttachAudio;
 
   EditArguments({
     required this.pack,
@@ -312,5 +316,9 @@ class EditArguments {
     this.editorData,
     this.type = StickerMediaType.picture,
     this.returnResult = false,
+    this.originalAudioSource,
+    this.originalAudioStartMs,
+    this.originalAudioEndMs,
+    this.autoAttachAudio = false,
   });
 }

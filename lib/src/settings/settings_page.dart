@@ -69,6 +69,7 @@ class SettingsPage extends StatelessWidget {
             setting: settings.locale,
             items: const {
               "en": "English",
+              "es": "Español",
               "fr": "Français",
               "de": "Deutsch",
               "ru": "Русский",

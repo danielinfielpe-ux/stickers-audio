@@ -52,7 +52,7 @@ class Settings {
   /// Where videos for animated stickers are picked from.
   late final videoInputMethod = _enum("videoInputMethod", VideoInputMethod.values, VideoInputMethod.ask);
 
-  static const supportedLocales = ["en", "fr", "de", "ru", "pt"];
+  static const supportedLocales = ["en", "es", "fr", "de", "ru", "pt"];
 
   static String _systemLocale() =>
       supportedLocales.firstWhere((l) => Platform.localeName.startsWith(l), orElse: () => "en");

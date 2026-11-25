@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:stickers/generated/intl/app_localizations.dart';
+import 'package:stickers/src/audio/audio_service.dart';
 import 'package:stickers/src/data/sticker_pack.dart';
 import 'package:stickers/src/dialogs/error_dialog.dart';
 import 'package:stickers/src/globals.dart';
@@ -58,6 +59,8 @@ class _VideoCropPageState extends State<VideoCropPage> {
 
   bool _isGif = false;
   GifInfo? _gifInfo;
+  bool _hasAudio = false;
+  bool _keepAudio = false;
   static const int _thumbnailCount = 10;
   List<ui.Image?> _thumbnails = List.filled(_thumbnailCount, null);
   StreamSubscription<(int, ui.Image)>? _thumbnailSubscription;
@@ -204,6 +207,16 @@ class _VideoCropPageState extends State<VideoCropPage> {
     });
     _controller!.addListener(_videoListener);
     _controller!.setVolume(0);
+    AudioService.probeAudio(widget.imagePath).then((probe) {
+      if (!mounted) return;
+      if (probe.hasAudio && probe.durationMs >= minSoundStickerMs) {
+        setState(() {
+          _hasAudio = true;
+          _keepAudio = true;
+        });
+        _controller?.setVolume(1);
+      }
+    }).catchError((_) {});
   }
 
   void _videoListener() {
@@ -279,6 +292,22 @@ class _VideoCropPageState extends State<VideoCropPage> {
       appBar: AppBar(
         title: Text(_isGif ? AppLocalizations.of(context)!.cropGif : AppLocalizations.of(context)!.trimVideo),
         actions: [
+          if (!_isGif && _hasAudio)
+            IconButton(
+              tooltip: _keepAudio
+                  ? AppLocalizations.of(context)!.keepAudioOn
+                  : AppLocalizations.of(context)!.keepAudioOff,
+              icon: Icon(
+                _keepAudio ? Icons.volume_up : Icons.volume_off,
+                color: _keepAudio ? Theme.of(context).colorScheme.primary : null,
+              ),
+              onPressed: () {
+                setState(() {
+                  _keepAudio = !_keepAudio;
+                  _controller?.setVolume(_keepAudio ? 1 : 0);
+                });
+              },
+            ),
           IconButton(
             tooltip: AppLocalizations.of(context)!.rotateLeft,
             icon: const Icon(Icons.rotate_left),
@@ -612,6 +641,10 @@ class _VideoCropPageState extends State<VideoCropPage> {
       }
 
       if (!mounted) return;
+      final totalVideoMs = _controller?.value.duration.inMilliseconds ?? 0;
+      final trimStartMs = (totalVideoMs * _range.start).round();
+      final rawTrimEndMs = (totalVideoMs * _range.end).round();
+      final clampedTrimEndMs = math.min(rawTrimEndMs, trimStartMs + maxSoundStickerMs);
       final result = await Navigator.of(context).pushNamed(
         "/edit",
         arguments: EditArguments(
@@ -620,6 +653,10 @@ class _VideoCropPageState extends State<VideoCropPage> {
           mediaPath: output,
           type: StickerMediaType.video,
           returnResult: widget.returnResult,
+          originalAudioSource: (!_isGif && _hasAudio) ? widget.imagePath : null,
+          originalAudioStartMs: (!_isGif && _hasAudio) ? trimStartMs : null,
+          originalAudioEndMs: (!_isGif && _hasAudio) ? clampedTrimEndMs : null,
+          autoAttachAudio: !_isGif && _hasAudio && _keepAudio,
         ),
       );
       if (widget.returnResult && mounted && result != null) {

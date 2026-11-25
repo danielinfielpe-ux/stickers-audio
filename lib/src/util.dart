@@ -138,6 +138,7 @@ Future<void> exportStickersWithProgress(
   List<Sticker> stickers,
   StickerFormat format, {
   String? packTitle,
+  int mp4BackgroundColor = 0xFF000000,
 }) async {
   final progress = ValueNotifier<(double, int)>((0, 1));
   final navigator = Navigator.of(context, rootNavigator: true);
@@ -178,6 +179,7 @@ Future<void> exportStickersWithProgress(
         exportDir,
         format: format,
         packTitle: packTitle,
+        mp4BackgroundColor: mp4BackgroundColor,
         onProgress: (fraction, current) => progress.value = (fraction, current),
       );
     } catch (e, st) {

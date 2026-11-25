@@ -5,9 +5,10 @@
 // libwebp headers
 #include "src/webp/encode.h"
 #include "src/webp/mux.h"
-#include "src/webp/encode.h"
-#include "src/webp/mux.h"
 #include "src/webp/decode.h"
+#include "src/webp/demux.h"
+#include <cstring>
+#include <vector>
 
 // Define a logging tag
 #define LOG_TAG "NativeEncoder"
@@ -258,8 +259,14 @@ Java_de_loicezt_stickers_video_LibWebP_nativeInitEncoder(
 
     // 2. Setup the animation encoder
     WebPAnimEncoderOptions anim_options;
-    anim_options.verbose = 1;
     WebPAnimEncoderOptionsInit(&anim_options);
+    anim_options.verbose = 0;
+    // At low quality (long clips up to 60s), independent frames prevent stale delta-block artifacts.
+    if (!state->config.lossless && state->config.quality < 30.0f) {
+        anim_options.kmin = 1;
+        anim_options.kmax = 1;
+        anim_options.minimize_size = 0;
+    }
     state->anim_encoder = WebPAnimEncoderNew(width, height, &anim_options);
     if (state->anim_encoder == nullptr) {
         LOGE("Failed to create new WebPAnimEncoder.");
@@ -528,6 +535,114 @@ Java_de_loicezt_stickers_video_LibWebP_nativeEncodeStill(
     WebPMemoryWriterClear(&writer);
     WebPPictureFree(&pic);
     return result;
+}
+
+// --- Animated WebP decoder handle for MP4 / sound-sticker export ---
+struct AnimDecoderHandle {
+    std::vector<uint8_t> raw_bytes;
+    WebPAnimDecoder *dec = nullptr;
+    WebPAnimInfo info{};
+};
+
+JNIEXPORT jlong JNICALL
+Java_de_loicezt_stickers_video_LibWebP_nativeAnimDecoderCreate(
+        JNIEnv *env,
+        jobject /* this */,
+        jbyteArray data) {
+    jsize len = env->GetArrayLength(data);
+    if (len <= 0) return 0;
+
+    auto *handle = new AnimDecoderHandle();
+    handle->raw_bytes.resize(static_cast<size_t>(len));
+    env->GetByteArrayRegion(data, 0, len, reinterpret_cast<jbyte *>(handle->raw_bytes.data()));
+
+    WebPData webp_data;
+    webp_data.bytes = handle->raw_bytes.data();
+    webp_data.size = handle->raw_bytes.size();
+
+    WebPAnimDecoderOptions dec_options;
+    WebPAnimDecoderOptionsInit(&dec_options);
+    dec_options.color_mode = MODE_RGBA;
+    dec_options.use_threads = 1;
+
+    handle->dec = WebPAnimDecoderNew(&webp_data, &dec_options);
+    if (handle->dec == nullptr) {
+        delete handle;
+        return 0;
+    }
+    if (!WebPAnimDecoderGetInfo(handle->dec, &handle->info)) {
+        WebPAnimDecoderDelete(handle->dec);
+        delete handle;
+        return 0;
+    }
+    return reinterpret_cast<jlong>(handle);
+}
+
+JNIEXPORT jintArray JNICALL
+Java_de_loicezt_stickers_video_LibWebP_nativeAnimDecoderInfo(
+        JNIEnv *env,
+        jobject /* this */,
+        jlong handlePtr) {
+    auto *handle = reinterpret_cast<AnimDecoderHandle *>(handlePtr);
+    if (handle == nullptr) return nullptr;
+    jintArray arr = env->NewIntArray(3);
+    if (arr == nullptr) return nullptr;
+    jint values[3] = {
+            static_cast<jint>(handle->info.canvas_width),
+            static_cast<jint>(handle->info.canvas_height),
+            static_cast<jint>(handle->info.frame_count)
+    };
+    env->SetIntArrayRegion(arr, 0, 3, values);
+    return arr;
+}
+
+JNIEXPORT jint JNICALL
+Java_de_loicezt_stickers_video_LibWebP_nativeAnimDecoderNext(
+        JNIEnv *env,
+        jobject /* this */,
+        jlong handlePtr,
+        jobject outBuffer) {
+    auto *handle = reinterpret_cast<AnimDecoderHandle *>(handlePtr);
+    if (handle == nullptr || handle->dec == nullptr) return -1;
+    if (!WebPAnimDecoderHasMoreFrames(handle->dec)) return -1;
+
+    uint8_t *rgba = nullptr;
+    int timestamp_ms = 0;
+    if (!WebPAnimDecoderGetNext(handle->dec, &rgba, &timestamp_ms) || rgba == nullptr) {
+        return -1;
+    }
+    auto *dst = static_cast<uint8_t *>(env->GetDirectBufferAddress(outBuffer));
+    jlong cap = env->GetDirectBufferCapacity(outBuffer);
+    size_t frame_bytes = static_cast<size_t>(handle->info.canvas_width) *
+                         static_cast<size_t>(handle->info.canvas_height) * 4;
+    if (dst == nullptr || static_cast<size_t>(cap) < frame_bytes) return -1;
+    memcpy(dst, rgba, frame_bytes);
+    return timestamp_ms;
+}
+
+JNIEXPORT void JNICALL
+Java_de_loicezt_stickers_video_LibWebP_nativeAnimDecoderReset(
+        JNIEnv * /* env */,
+        jobject /* this */,
+        jlong handlePtr) {
+    auto *handle = reinterpret_cast<AnimDecoderHandle *>(handlePtr);
+    if (handle != nullptr && handle->dec != nullptr) {
+        WebPAnimDecoderReset(handle->dec);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_de_loicezt_stickers_video_LibWebP_nativeAnimDecoderDestroy(
+        JNIEnv * /* env */,
+        jobject /* this */,
+        jlong handlePtr) {
+    auto *handle = reinterpret_cast<AnimDecoderHandle *>(handlePtr);
+    if (handle != nullptr) {
+        if (handle->dec != nullptr) {
+            WebPAnimDecoderDelete(handle->dec);
+        }
+        delete handle;
+    }
 }
 
 } // extern "C"

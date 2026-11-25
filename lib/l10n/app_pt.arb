@@ -177,5 +177,22 @@
   "pngDescription": "Alta qualidade, fundo transparente",
   "webpDescription": "Leve, fundo transparente",
   "jpegDescription": "Formato universal, fundo branco",
-  "gifDescription": "Formato universal, suporta animação"
+  "gifDescription": "Formato universal, suporta animação",
+  "stickerAudio": "Áudio da figurinha",
+  "removeAudio": "Remover",
+  "pickAudioFile": "Arquivo de áudio",
+  "videoAudio": "Áudio do vídeo",
+  "selectAudioFile": "Selecionar arquivo de áudio ou vídeo",
+  "myInstantsUrl": "URL do MyInstants",
+  "noAudioTrackFound": "Nenhuma faixa de áudio encontrada neste arquivo",
+  "maxAudioDuration": "Duração máx.",
+  "audioLeadSync": "Compensação de sincronia (+100 ms para WhatsApp)",
+  "keepAudioOn": "Áudio ativado (toque para silenciar)",
+  "keepAudioOff": "Áudio silenciado (toque para incluir)",
+  "tapToTrimAudio": "Toque para recortar (até 60s)",
+  "encodingAudio": "Codificando áudio (Ogg/Opus)...",
+  "mp4Description": "Vídeo quadrado com áudio (até 60s)",
+  "soundBundleDescription": "ZIP com figurinha WebP, áudio Ogg/Opus e manifesto",
+  "mp4Background": "Fundo",
+  "soundExportNote": "A API oficial de pacotes do WhatsApp importa apenas figurinhas WebP sem som. Use MP4 para compartilhar ou Sound Bundle (ZIP) para bots compatíveis."
 }

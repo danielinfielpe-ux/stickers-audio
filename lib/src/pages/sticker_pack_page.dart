@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:stickers/generated/intl/app_localizations.dart';
+import 'package:stickers/src/audio/audio_service.dart';
 import 'package:stickers/src/data/load_store.dart';
 import 'package:stickers/src/data/sticker_pack.dart';
 import 'package:stickers/src/data/storage.dart';
@@ -40,6 +42,32 @@ class StickerPackPageState extends State<StickerPackPage> {
   final Set<int> _selectedIndices = <int>{};
   bool _isReorderMode = false;
   final GlobalKey<NestedScrollViewState> _nestedKey = GlobalKey<NestedScrollViewState>();
+  AudioPlaybackState _audioPlayback = const AudioPlaybackState();
+  StreamSubscription<AudioPlaybackState>? _audioSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _audioSub = AudioService.playerStream.listen((state) {
+      if (!mounted) return;
+      setState(() => _audioPlayback = state);
+    });
+  }
+
+  @override
+  void dispose() {
+    _audioSub?.cancel();
+    AudioService.stop();
+    super.dispose();
+  }
+
+  Future<void> _toggleStickerAudio(String audioPath) async {
+    if (_audioPlayback.isPlaying && _audioPlayback.path == audioPath) {
+      await AudioService.stop();
+    } else if (File(audioPath).existsSync()) {
+      await AudioService.play(audioPath, loop: false);
+    }
+  }
 
   bool get _isSelectionMode => _selectedIndices.isNotEmpty;
 
@@ -143,13 +171,23 @@ class StickerPackPageState extends State<StickerPackPage> {
 
   Future<void> _exportSelectedStickers() async {
     if (_selectedIndices.isEmpty) return;
-    final format = await showDialog<StickerFormat>(
-      context: context,
-      builder: (context) => ExportStickerDialog(count: _selectedIndices.length),
-    );
-    if (format == null || !mounted) return;
     final selectedStickers = _selectedIndices.map((i) => widget.pack.stickers[i]).toList();
-    await exportStickersWithProgress(context, selectedStickers, format, packTitle: widget.pack.title);
+    final hasAnyAudio = selectedStickers.any((s) => s.hasAudio);
+    final choice = await showDialog<ExportStickerChoice>(
+      context: context,
+      builder: (context) => ExportStickerDialog(
+        count: _selectedIndices.length,
+        hasAudio: hasAnyAudio,
+      ),
+    );
+    if (choice == null || !mounted) return;
+    await exportStickersWithProgress(
+      context,
+      selectedStickers,
+      choice.format,
+      packTitle: widget.pack.title,
+      mp4BackgroundColor: choice.mp4BackgroundColor,
+    );
   }
 
   @override
@@ -324,6 +362,32 @@ class StickerPackPageState extends State<StickerPackPage> {
                               StickerThumbnail(
                                 file: File(sticker.source),
                               ),
+                              if (sticker.hasAudio && !_isReorderMode)
+                                Positioned(
+                                  right: 6,
+                                  bottom: 6,
+                                  child: GestureDetector(
+                                    onTap: () => _toggleStickerAudio(sticker.audioSource!),
+                                    child: Container(
+                                      padding: const EdgeInsets.all(5),
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: (_audioPlayback.isPlaying &&
+                                                _audioPlayback.path == sticker.audioSource)
+                                            ? Theme.of(context).colorScheme.primary
+                                            : Colors.black54,
+                                      ),
+                                      child: Icon(
+                                        (_audioPlayback.isPlaying &&
+                                                _audioPlayback.path == sticker.audioSource)
+                                            ? Icons.stop
+                                            : Icons.volume_up,
+                                        size: 16,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               if (_isReorderMode) ...[
                                 Positioned(
                                   top: 6,

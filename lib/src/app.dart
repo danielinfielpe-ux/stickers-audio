@@ -90,6 +90,7 @@ class StickersAppState extends State<StickersApp> {
           ],
           supportedLocales: const [
             Locale('en', ''), // English, no country code
+            Locale('es', ''),
             Locale('de', ''),
             Locale('fr', ''),
             Locale('ru', ''),
@@ -153,6 +154,10 @@ class StickersAppState extends State<StickersApp> {
                       editorData: args.editorData,
                       mediaPath: args.mediaPath,
                       returnResult: args.returnResult,
+                      originalAudioSource: args.originalAudioSource,
+                      originalAudioStartMs: args.originalAudioStartMs,
+                      originalAudioEndMs: args.originalAudioEndMs,
+                      autoAttachAudio: args.autoAttachAudio,
                     );
                   case StickerPackPage.routeName:
                     return StickerPackPage(routeSettings.arguments as StickerPack, () {

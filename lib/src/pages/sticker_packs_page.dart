@@ -12,6 +12,7 @@ import 'package:stickers/src/dialogs/error_dialog.dart';
 import 'package:stickers/src/dialogs/export_pack_dialog.dart';
 import 'package:stickers/src/globals.dart';
 import 'package:stickers/src/pages/default_page.dart';
+import 'package:stickers/src/pages/link_downloader_page.dart';
 import 'package:stickers/src/widgets/drag_select.dart';
 import 'package:stickers/src/widgets/sticker_pack_preview_card.dart';
 import 'package:stickers/src/util.dart';
@@ -151,6 +152,13 @@ class StickerPacksPageState extends State<StickerPacksPage> {
                 ),
               ]
             : [
+                IconButton(
+                  tooltip: AppLocalizations.of(context)!.downloadFromLink,
+                  onPressed: () {
+                    Navigator.of(context).pushNamed(LinkDownloaderPage.routeName).then((_) => setState(() {}));
+                  },
+                  icon: const Icon(Icons.link),
+                ),
                 IconButton(
                   tooltip: AppLocalizations.of(context)!.settings,
                   onPressed: () {

@@ -21,6 +21,7 @@ import 'package:stickers/src/dialogs/whatsapp_sound_pack_sheet.dart';
 import 'package:stickers/src/globals.dart';
 import 'package:stickers/src/pages/crop_page.dart';
 import 'package:stickers/src/pages/default_page.dart';
+import 'package:stickers/src/pages/link_downloader_page.dart';
 import 'package:stickers/src/pages/multi_crop_page.dart';
 import 'package:stickers/src/util.dart';
 import 'package:stickers/src/widgets/drag_select.dart';
@@ -60,8 +61,7 @@ class StickerPackPageState extends State<StickerPackPage> {
     });
   }
 
-  bool get _hasSoundStickers =>
-      widget.pack.stickers.any((s) => s.hasAudio && File(s.audioSource!).existsSync());
+  bool get _hasSoundStickers => widget.pack.stickers.any((s) => s.hasAudio && File(s.audioSource!).existsSync());
 
   Future<void> _sendToWhatsapp() async {
     if (_sendingToWhatsapp) return;
@@ -296,6 +296,11 @@ class StickerPackPageState extends State<StickerPackPage> {
                       ]
                     : [
                         IconButton(
+                          tooltip: AppLocalizations.of(context)!.downloadFromLink,
+                          onPressed: widget.pack.stickers.length >= 30 ? null : _openLinkDownloader,
+                          icon: const Icon(Icons.link),
+                        ),
+                        IconButton(
                           tooltip: AppLocalizations.of(context)!.edit,
                           onPressed: () {
                             showDialog(
@@ -407,14 +412,12 @@ class StickerPackPageState extends State<StickerPackPage> {
                                       padding: const EdgeInsets.all(5),
                                       decoration: BoxDecoration(
                                         shape: BoxShape.circle,
-                                        color: (_audioPlayback.isPlaying &&
-                                                _audioPlayback.path == sticker.audioSource)
+                                        color: (_audioPlayback.isPlaying && _audioPlayback.path == sticker.audioSource)
                                             ? Theme.of(context).colorScheme.primary
                                             : Colors.black54,
                                       ),
                                       child: Icon(
-                                        (_audioPlayback.isPlaying &&
-                                                _audioPlayback.path == sticker.audioSource)
+                                        (_audioPlayback.isPlaying && _audioPlayback.path == sticker.audioSource)
                                             ? Icons.stop
                                             : Icons.volume_up,
                                         size: 16,
@@ -578,8 +581,8 @@ class StickerPackPageState extends State<StickerPackPage> {
                                 Expanded(
                                   flex: 2,
                                   child: FilledButton(
-                                    onPressed: ((widget.pack.stickers.length < 3 && !_hasSoundStickers) ||
-                                            _sendingToWhatsapp)
+                                    onPressed:
+                                        ((widget.pack.stickers.length < 3 && !_hasSoundStickers) || _sendingToWhatsapp)
                                         ? null
                                         : _sendToWhatsapp,
                                     child: _sendingToWhatsapp
@@ -614,8 +617,16 @@ class StickerPackPageState extends State<StickerPackPage> {
     );
   }
 
-  Future<VideoInputMethod?> _askVideoInputMethod() {
-    return showModalBottomSheet<VideoInputMethod>(
+  Future<void> _openLinkDownloader() async {
+    await Navigator.of(context).pushNamed(
+      LinkDownloaderPage.routeName,
+      arguments: LinkDownloaderArguments(initialPack: widget.pack),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<_AnimatedInputChoice?> _askVideoInputMethod() {
+    return showModalBottomSheet<_AnimatedInputChoice>(
       context: context,
       showDragHandle: true,
       shape: const RoundedRectangleBorder(
@@ -638,13 +649,66 @@ class StickerPackPageState extends State<StickerPackPage> {
                 leading: const Icon(Icons.video_library),
                 title: Text(AppLocalizations.of(context)!.videoGallery),
                 subtitle: Text(AppLocalizations.of(context)!.videoGallerySubtitle),
-                onTap: () => Navigator.of(context).pop(VideoInputMethod.gallery),
+                onTap: () => Navigator.of(context).pop(_AnimatedInputChoice.gallery),
               ),
               ListTile(
                 leading: const Icon(Icons.folder_open),
                 title: Text(AppLocalizations.of(context)!.videoFile),
                 subtitle: Text(AppLocalizations.of(context)!.videoFileSubtitle),
-                onTap: () => Navigator.of(context).pop(VideoInputMethod.filePicker),
+                onTap: () => Navigator.of(context).pop(_AnimatedInputChoice.filePicker),
+              ),
+              ListTile(
+                leading: const Icon(Icons.link),
+                title: Text(AppLocalizations.of(context)!.downloadFromLink),
+                subtitle: Text(AppLocalizations.of(context)!.fromLinkSubtitle),
+                onTap: () => Navigator.of(context).pop(_AnimatedInputChoice.link),
+              ),
+              const SizedBox(height: 16),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<_StaticInputChoice?> _askImageInputMethod() {
+    return showModalBottomSheet<_StaticInputChoice>(
+      context: context,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (BuildContext context) {
+        final l10n = AppLocalizations.of(context)!;
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                child: Text(
+                  l10n.addStaticSticker,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.photo_library),
+                title: Text(l10n.imageGallery),
+                subtitle: Text(l10n.imageGallerySubtitle),
+                onTap: () => Navigator.of(context).pop(_StaticInputChoice.gallery),
+              ),
+              ListTile(
+                leading: const Icon(Icons.folder_open),
+                title: Text(l10n.imageFile),
+                subtitle: Text(l10n.imageFileSubtitle),
+                onTap: () => Navigator.of(context).pop(_StaticInputChoice.filePicker),
+              ),
+              ListTile(
+                leading: const Icon(Icons.link),
+                title: Text(l10n.downloadFromLink),
+                subtitle: Text(l10n.fromLinkSubtitle),
+                onTap: () => Navigator.of(context).pop(_StaticInputChoice.link),
               ),
               const SizedBox(height: 16),
             ],
@@ -662,16 +726,25 @@ class StickerPackPageState extends State<StickerPackPage> {
     try {
       final ImagePicker picker = ImagePicker();
       if (widget.pack.animated) {
-        final method = settings.videoInputMethod.value == VideoInputMethod.ask
-            ? await _askVideoInputMethod()
-            : settings.videoInputMethod.value;
+        final _AnimatedInputChoice? choice;
+        if (settings.videoInputMethod.value == VideoInputMethod.ask) {
+          choice = await _askVideoInputMethod();
+        } else {
+          choice = settings.videoInputMethod.value == VideoInputMethod.gallery
+              ? _AnimatedInputChoice.gallery
+              : _AnimatedInputChoice.filePicker;
+        }
 
-        if (method == null || !mounted) return;
+        if (choice == null || !mounted) return;
+        if (choice == _AnimatedInputChoice.link) {
+          await _openLinkDownloader();
+          return;
+        }
         final selectVideoTitle = AppLocalizations.of(context)!.selectVideo;
 
         final String selectedPath;
         final bool isValid;
-        if (method == VideoInputMethod.gallery) {
+        if (choice == _AnimatedInputChoice.gallery) {
           final XFile? video = await picker.pickVideo(source: ImageSource.gallery);
           if (video == null) return;
           selectedPath = video.path;
@@ -704,33 +777,62 @@ class StickerPackPageState extends State<StickerPackPage> {
           ),
         );
       } else {
-        final remaining = 30 - widget.pack.stickers.length;
-        // The multi-image picker requires a limit of at least two.
-        final List<XFile> images;
-        if (remaining == 1) {
-          final image = await picker.pickImage(source: ImageSource.gallery);
-          images = image == null ? [] : [image];
-        } else {
-          images = await picker.pickMultiImage(limit: remaining);
+        final choice = await _askImageInputMethod();
+        if (choice == null || !mounted) return;
+        if (choice == _StaticInputChoice.link) {
+          await _openLinkDownloader();
+          return;
         }
-        picked.addAll(images.map((image) => image.path));
-        if (!mounted) return;
-        if (images.isEmpty) return;
 
-        final validImages = images.where((image) => isSupportedImage(image.path)).toList();
-        if (validImages.isEmpty) {
+        final remaining = 30 - widget.pack.stickers.length;
+        final List<String> selectedPaths;
+        if (choice == _StaticInputChoice.gallery) {
+          // The multi-image picker requires a limit of at least two.
+          final List<XFile> images;
+          if (remaining == 1) {
+            final image = await picker.pickImage(source: ImageSource.gallery);
+            images = image == null ? [] : [image];
+          } else {
+            images = await picker.pickMultiImage(limit: remaining);
+          }
+          selectedPaths = images.map((image) => image.path).toList();
+        } else {
+          final selectImageTitle = AppLocalizations.of(context)!.selectImage;
+          if (remaining == 1) {
+            final file = await FilePicker.pickFile(
+              type: FileType.custom,
+              allowedExtensions: supportedImageExtensions.toList(),
+              dialogTitle: selectImageTitle,
+            );
+            selectedPaths = file?.path == null ? [] : [file!.path!];
+          } else {
+            final files = await FilePicker.pickFiles(
+              type: FileType.custom,
+              allowedExtensions: supportedImageExtensions.toList(),
+              dialogTitle: selectImageTitle,
+            );
+            selectedPaths = files.where((f) => f.path != null).map((f) => f.path!).toList();
+          }
+        }
+
+        picked.addAll(selectedPaths);
+        if (!mounted) return;
+        if (selectedPaths.isEmpty) return;
+
+        final validPaths = selectedPaths.where(isSupportedImage).toList();
+        if (validPaths.isEmpty) {
           showUnsupportedFormatDialog(context);
           return;
         }
 
-        if (validImages.length == 1) {
+        if (validPaths.length == 1) {
           await Navigator.pushNamed(
             context,
             "/crop",
             arguments: EditArguments(
               pack: widget.pack,
               index: widget.pack.stickers.length,
-              mediaPath: validImages.first.path,
+              mediaPath: validPaths.first,
             ),
           );
         } else {
@@ -738,8 +840,8 @@ class StickerPackPageState extends State<StickerPackPage> {
             MaterialPageRoute(
               builder: (_) => MultiCropPage(
                 pack: widget.pack,
-                paths: validImages.take(remaining).map((image) => image.path).toList(),
-                selectionWasLimited: validImages.length > remaining,
+                paths: validPaths.take(remaining).toList(),
+                selectionWasLimited: validPaths.length > remaining,
               ),
             ),
           );
@@ -763,3 +865,7 @@ class StickerPackPageState extends State<StickerPackPage> {
     }
   }
 }
+
+enum _AnimatedInputChoice { gallery, filePicker, link }
+
+enum _StaticInputChoice { gallery, filePicker, link }

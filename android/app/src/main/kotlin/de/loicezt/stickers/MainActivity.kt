@@ -1,9 +1,14 @@
 package de.loicezt.stickers
 
+import android.content.ContentValues
 import android.content.Intent
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.Log
 import androidx.annotation.NonNull
 import androidx.annotation.RequiresApi
@@ -580,6 +585,151 @@ class MainActivity : FlutterActivity() {
                             result.success(prepared)
                         } catch (e: Exception) {
                             result.error("PREPARE_WA_PACK_FAILED", e.message, null)
+                        }
+                    }
+                }
+
+                "probeVideoInfo" -> {
+                    val args = call.arguments as Map<*, *>
+                    val path = args["path"] as String
+                    scope.launch {
+                        try {
+                            val info = withContext(Dispatchers.IO) {
+                                val retriever = MediaMetadataRetriever()
+                                try {
+                                    retriever.setDataSource(path)
+                                    val durationMs = retriever
+                                        .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                                        ?.toLongOrNull() ?: 0L
+                                    val width = retriever
+                                        .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                                        ?.toIntOrNull() ?: 0
+                                    val height = retriever
+                                        .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                                        ?.toIntOrNull() ?: 0
+                                    val rotation = retriever
+                                        .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                                        ?.toIntOrNull() ?: 0
+                                    mapOf(
+                                        "durationMs" to durationMs,
+                                        "width" to width,
+                                        "height" to height,
+                                        "rotation" to rotation
+                                    )
+                                } finally {
+                                    try {
+                                        retriever.release()
+                                    } catch (_: Exception) {
+                                    }
+                                }
+                            }
+                            result.success(info)
+                        } catch (e: Exception) {
+                            result.error("PROBE_VIDEO_FAILED", e.message ?: e.javaClass.simpleName, null)
+                        }
+                    }
+                }
+
+                "extractVideoFrame" -> {
+                    val args = call.arguments as Map<*, *>
+                    val path = args["path"] as String
+                    val outputPath = args["outputPath"] as String
+                    val timeMs = (args["timeMs"] as? Number)?.toLong() ?: 0L
+                    scope.launch {
+                        try {
+                            val out = withContext(Dispatchers.IO) {
+                                val retriever = MediaMetadataRetriever()
+                                var bitmap: Bitmap? = null
+                                try {
+                                    retriever.setDataSource(path)
+                                    val timeUs = timeMs.coerceAtLeast(0L) * 1000L
+                                    bitmap = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                        ?: retriever.getFrameAtTime(0L)
+                                        ?: throw IllegalStateException("Could not extract video frame")
+                                    val outFile = File(outputPath)
+                                    outFile.parentFile?.mkdirs()
+                                    outFile.outputStream().use { stream ->
+                                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+                                    }
+                                    outFile.absolutePath
+                                } finally {
+                                    bitmap?.recycle()
+                                    try {
+                                        retriever.release()
+                                    } catch (_: Exception) {
+                                    }
+                                }
+                            }
+                            result.success(out)
+                        } catch (e: Exception) {
+                            result.error("EXTRACT_FRAME_FAILED", e.message ?: e.javaClass.simpleName, null)
+                        }
+                    }
+                }
+
+                "saveMediaToDownloads" -> {
+                    val args = call.arguments as Map<*, *>
+                    val sourcePath = args["sourcePath"] as String
+                    val fileName = args["fileName"] as String
+                    val mimeType = args["mimeType"] as String
+                    scope.launch {
+                        try {
+                            val savedResult = withContext(Dispatchers.IO) {
+                                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                                    mapOf("saved" to false)
+                                } else {
+                                    val sourceFile = File(sourcePath)
+                                    if (!sourceFile.exists()) {
+                                        throw IllegalStateException("Source file does not exist")
+                                    }
+                                    val (collection, relativeDir) = when {
+                                        mimeType.startsWith("video/") -> Pair(
+                                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                                            Environment.DIRECTORY_MOVIES + "/Stickers"
+                                        )
+                                        mimeType.startsWith("image/") -> Pair(
+                                            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                                            Environment.DIRECTORY_PICTURES + "/Stickers"
+                                        )
+                                        else -> Pair(
+                                            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                                            Environment.DIRECTORY_DOWNLOADS + "/Stickers"
+                                        )
+                                    }
+                                    val values = ContentValues().apply {
+                                        put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                                        put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                                        put(MediaStore.MediaColumns.RELATIVE_PATH, relativeDir)
+                                        put(MediaStore.MediaColumns.IS_PENDING, 1)
+                                    }
+                                    val resolver = applicationContext.contentResolver
+                                    val itemUri = resolver.insert(collection, values)
+                                        ?: throw IllegalStateException("Failed to create MediaStore entry")
+                                    try {
+                                        val outStream = resolver.openOutputStream(itemUri)
+                                            ?: throw IllegalStateException("Failed to open MediaStore output stream")
+                                        outStream.use { out ->
+                                            sourceFile.inputStream().use { input ->
+                                                input.copyTo(out)
+                                            }
+                                        }
+                                        val doneValues = ContentValues().apply {
+                                            put(MediaStore.MediaColumns.IS_PENDING, 0)
+                                        }
+                                        resolver.update(itemUri, doneValues, null, null)
+                                        mapOf("saved" to true, "uri" to itemUri.toString())
+                                    } catch (e: Exception) {
+                                        try {
+                                            resolver.delete(itemUri, null, null)
+                                        } catch (_: Exception) {
+                                        }
+                                        throw e
+                                    }
+                                }
+                            }
+                            result.success(savedResult)
+                        } catch (e: Exception) {
+                            result.error("SAVE_MEDIA_FAILED", e.message ?: e.javaClass.simpleName, null)
                         }
                     }
                 }

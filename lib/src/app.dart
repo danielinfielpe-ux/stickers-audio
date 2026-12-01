@@ -8,10 +8,12 @@ import 'package:stickers/src/data/load_store.dart';
 import 'package:stickers/src/data/sticker_pack.dart';
 import 'package:stickers/src/data/storage.dart';
 import 'package:stickers/src/dialogs/error_dialog.dart';
+import 'package:stickers/src/downloader/social_media_service.dart';
 import 'package:stickers/src/globals.dart';
 import 'package:stickers/src/pages/crop_page.dart';
 import 'package:stickers/src/pages/edit_page.dart';
 import 'package:stickers/src/pages/fonts_manager_page.dart';
+import 'package:stickers/src/pages/link_downloader_page.dart';
 import 'package:stickers/src/pages/select_pack_page.dart';
 import 'package:stickers/src/pages/sticker_pack_page.dart';
 import 'package:stickers/src/pages/sticker_packs_page.dart';
@@ -40,6 +42,19 @@ class StickersAppState extends State<StickersApp> {
   }
 
   SharedMedia? media;
+  String? _pendingSharedUrl;
+
+  void _openPendingSharedUrlIfAny() {
+    final url = _pendingSharedUrl;
+    if (url == null) return;
+    _pendingSharedUrl = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      navigatorKey.currentState?.pushNamed(
+        LinkDownloaderPage.routeName,
+        arguments: LinkDownloaderArguments(initialUrl: url, autoFetch: true),
+      );
+    });
+  }
 
   // Platform messages are asynchronous, so we initialize in an async method.
   Future<void> initPlatformState() async {
@@ -48,6 +63,7 @@ class StickersAppState extends State<StickersApp> {
     if (media != null) {
       debugPrint("Initial Media received");
       await _processMedia(media!);
+      _openPendingSharedUrlIfAny();
       setState(() {});
       homeState?.setState(() {});
     }
@@ -56,6 +72,7 @@ class StickersAppState extends State<StickersApp> {
       if (!mounted) return;
       debugPrint("Media Stream received");
       await _processMedia(media);
+      _openPendingSharedUrlIfAny();
       setState(() {});
       homeState?.setState(() {});
     });
@@ -125,6 +142,13 @@ class StickersAppState extends State<StickersApp> {
                   return page;
                 }
                 switch (routeSettings.name) {
+                  case LinkDownloaderPage.routeName:
+                    final args = routeSettings.arguments as LinkDownloaderArguments?;
+                    return LinkDownloaderPage(
+                      initialPack: args?.initialPack,
+                      initialUrl: args?.initialUrl,
+                      autoFetch: args?.autoFetch ?? false,
+                    );
                   case FontsManagerPage.routeName:
                     return FontsManagerPage();
                   case SettingsPage.routeName:
@@ -136,6 +160,9 @@ class StickersAppState extends State<StickersApp> {
                       index: args.index,
                       imagePath: args.mediaPath!,
                       returnResult: args.returnResult,
+                      initialKeepAudio: args.initialKeepAudio,
+                      openAudioSheetOnStart: args.openAudioSheetOnStart,
+                      maxInitialClipMs: args.maxInitialClipMs,
                     );
                   case CropPage.routeName:
                     final args = routeSettings.arguments as EditArguments;
@@ -158,6 +185,7 @@ class StickersAppState extends State<StickersApp> {
                       originalAudioStartMs: args.originalAudioStartMs,
                       originalAudioEndMs: args.originalAudioEndMs,
                       autoAttachAudio: args.autoAttachAudio,
+                      openAudioSheetOnStart: args.openAudioSheetOnStart,
                     );
                   case StickerPackPage.routeName:
                     return StickerPackPage(routeSettings.arguments as StickerPack, () {
@@ -188,7 +216,13 @@ class StickersAppState extends State<StickersApp> {
   }
 
   Future<void> _processMedia(SharedMedia media) async {
-    if (media.attachments == null || media.attachments!.isEmpty) return;
+    if (media.attachments == null || media.attachments!.isEmpty) {
+      final sharedUrl = media.content != null ? SocialMediaService.extractSupportedUrl(media.content!) : null;
+      if (sharedUrl != null) {
+        _pendingSharedUrl = sharedUrl;
+      }
+      return;
+    }
 
     final packAttachments = media.attachments!.where((a) {
       if (a == null) return false;
@@ -207,11 +241,12 @@ class StickersAppState extends State<StickersApp> {
           debugPrintStack(stackTrace: st);
           if (mounted) {
             showDialog(
-                context: navigatorKey.currentState!.context,
-                builder: (context) => ErrorDialog(
-                      message: AppLocalizations.of(context)!.checkIfFileValid,
-                      title: AppLocalizations.of(context)!.importError,
-                    ));
+              context: navigatorKey.currentState!.context,
+              builder: (context) => ErrorDialog(
+                message: AppLocalizations.of(context)!.checkIfFileValid,
+                title: AppLocalizations.of(context)!.importError,
+              ),
+            );
           }
         } finally {
           await deleteTemporaryFile(attachment!.path);
@@ -223,11 +258,12 @@ class StickersAppState extends State<StickersApp> {
     if (media.attachments!.first!.type != SharedAttachmentType.image) {
       if (mounted) {
         showDialog(
-            context: navigatorKey.currentState!.context,
-            builder: (context) => ErrorDialog(
-                  message: AppLocalizations.of(context)!.unrecognizedFormat,
-                  title: AppLocalizations.of(context)!.unrecognizedFormat,
-                ));
+          context: navigatorKey.currentState!.context,
+          builder: (context) => ErrorDialog(
+            message: AppLocalizations.of(context)!.unrecognizedFormat,
+            title: AppLocalizations.of(context)!.unrecognizedFormat,
+          ),
+        );
       }
       return;
     }
@@ -242,19 +278,22 @@ class StickersAppState extends State<StickersApp> {
     final path = media.attachments!.first!.path;
     final rawImageData = await File(path).readAsBytes();
     await deleteTemporaryFile(path);
-    final pack = packs.firstWhere((pack) => pack.stickers.length < 30 && !pack.animated, orElse: () {
-      final pack = StickerPack(
-        defaultTitle,
-        defaultAuthor,
-        uid(),
-        [],
-        "0",
-        false, // TODO add support for animated stickers in auto-generated
-      );
-      packs.add(pack);
-      savePacks(packs);
-      return pack;
-    });
+    final pack = packs.firstWhere(
+      (pack) => pack.stickers.length < 30 && !pack.animated,
+      orElse: () {
+        final pack = StickerPack(
+          defaultTitle,
+          defaultAuthor,
+          uid(),
+          [],
+          "0",
+          false, // TODO add support for animated stickers in auto-generated
+        );
+        packs.add(pack);
+        savePacks(packs);
+        return pack;
+      },
+    );
     final index = pack.stickers.length;
     final img = await decodeImageFromList(rawImageData);
     final cropRect = Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble());

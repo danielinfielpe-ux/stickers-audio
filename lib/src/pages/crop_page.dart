@@ -308,6 +308,9 @@ class EditArguments {
   int? originalAudioStartMs;
   int? originalAudioEndMs;
   bool autoAttachAudio;
+  bool? initialKeepAudio;
+  bool openAudioSheetOnStart;
+  int? maxInitialClipMs;
 
   EditArguments({
     required this.pack,
@@ -320,5 +323,8 @@ class EditArguments {
     this.originalAudioStartMs,
     this.originalAudioEndMs,
     this.autoAttachAudio = false,
+    this.initialKeepAudio,
+    this.openAudioSheetOnStart = false,
+    this.maxInitialClipMs,
   });
 }

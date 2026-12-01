@@ -50,6 +50,7 @@ class EditPage extends StatefulWidget {
   final int? originalAudioStartMs;
   final int? originalAudioEndMs;
   final bool autoAttachAudio;
+  final bool openAudioSheetOnStart;
 
   const EditPage(
     this.pack,
@@ -63,6 +64,7 @@ class EditPage extends StatefulWidget {
     this.originalAudioStartMs,
     this.originalAudioEndMs,
     this.autoAttachAudio = false,
+    this.openAudioSheetOnStart = false,
   });
 
   static const routeName = "/edit";
@@ -130,8 +132,7 @@ class _EditPageState extends State<EditPage> {
       // Without usable editor data, the sticker itself is the background.
       _source = File(widget.mediaPath ?? widget.pack.stickers[widget.index].source);
     }
-    _isWebpVideo = widget.mediaType == StickerMediaType.video &&
-        _source.path.toLowerCase().endsWith('.webp');
+    _isWebpVideo = widget.mediaType == StickerMediaType.video && _source.path.toLowerCase().endsWith('.webp');
     if (widget.mediaType == StickerMediaType.video && !_isWebpVideo) {
       final controller = VideoPlayerController.file(
         _source,
@@ -158,6 +159,13 @@ class _EditPageState extends State<EditPage> {
     await _initAudio(data);
     if (mounted && _supportsOptionsMap) {
       _triggerAnalyzeOptions();
+    }
+    if (mounted && widget.openAudioSheetOnStart && _audioDraft == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _audioDraft == null) {
+          _openAudioSheet();
+        }
+      });
     }
   }
 
@@ -320,7 +328,8 @@ class _EditPageState extends State<EditPage> {
         if (_exporting || _message != null) {
           return;
         }
-        bool shouldPop = await showDialog<bool>(
+        bool shouldPop =
+            await showDialog<bool>(
               context: context,
               builder: (builderContext) => ConfirmLeaveDialog(),
             ) ??
@@ -330,539 +339,561 @@ class _EditPageState extends State<EditPage> {
       child: Stack(
         children: [
           DefaultActivity(
-        resizeToAvoidBottomInset: false,
-        appBar: AppBar(
-          title: Text(AppLocalizations.of(context)!.editYourSticker),
-        ),
-        child: SafeArea(
-          child: LayoutBuilder(builder: (context, constraints) {
-            final isHorizontal = constraints.maxWidth > constraints.maxHeight;
-            final double buttonSize = isHorizontal
-                ? (min(constraints.maxHeight - 48, 500 - 12)) / (colors.length / 2)
-                : min(constraints.maxWidth - 48, 500) / (colors.length / 2);
+            resizeToAvoidBottomInset: false,
+            appBar: AppBar(
+              title: Text(AppLocalizations.of(context)!.editYourSticker),
+            ),
+            child: SafeArea(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final isHorizontal = constraints.maxWidth > constraints.maxHeight;
+                  final double buttonSize = isHorizontal
+                      ? (min(constraints.maxHeight - 48, 500 - 12)) / (colors.length / 2)
+                      : min(constraints.maxWidth - 48, 500) / (colors.length / 2);
 
-            final colorButtons = AnimatedCrossFade(
-                sizeCurve: _curve,
-                firstCurve: _curve,
-                secondCurve: _curve,
-                firstChild: Container(),
-                secondChild: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: colors.getRange(0, (colors.length / 2).floor()).map((c) {
-                        return ColorButton(
-                          c,
-                          size: buttonSize,
-                          onTap: () => _setColor(c),
-                          active: c == _brushColor,
-                        );
-                      }).toList(),
-                    ),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: colors
-                          .getRange((colors.length / 2).floor() + 1, colors.length)
-                          .map((c) => ColorButton(
-                                c,
-                                size: buttonSize,
-                                onTap: () => _setColor(c),
-                                active: c == _brushColor,
-                              ))
-                          .toList(),
-                    ),
-                    SizedBox(
-                      height: 10,
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      child: Row(
-                        children: [
-                          Container(
-                            decoration: BoxDecoration(color: _brushColor, borderRadius: BorderRadius.circular(10)),
-                            height: 7,
-                            width: 7,
-                          ),
-                          Expanded(
-                            child: Slider(
-                                activeColor: _brushColor,
-                                min: 7,
-                                max: 150,
-                                value: _brushSize,
-                                onChanged: (value) {
-                                  setState(() {
-                                    _brushSize = value;
-                                  });
-                                }),
-                          ),
-                          Container(
-                            decoration: BoxDecoration(color: _brushColor, borderRadius: BorderRadius.circular(25)),
-                            height: 25,
-                            width: 25,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                crossFadeState: _drawing ? CrossFadeState.showSecond : CrossFadeState.showFirst,
-                duration: Duration(milliseconds: 200));
-
-            final drawButton = AnimatedCrossFade(
-                firstChild: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    FilledButton.tonalIcon(
-                      onPressed: () {
-                        setState(() {
-                          _drawing = true;
-                        });
-                      },
-                      label: Text(AppLocalizations.of(context)!.draw),
-                      icon: Icon(Icons.draw),
-                    ),
-                  ],
-                ),
-                secondChild: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Theme(
-                      data: ThemeData(
-                        colorScheme:
-                            ColorScheme.fromSeed(seedColor: Colors.green, brightness: Theme.of(context).brightness),
-                      ),
-                      child: FilledButton.icon(
-                        onPressed: () {
-                          setState(() {
-                            _drawing = false;
-                          });
-                        },
-                        label: Text(AppLocalizations.of(context)!.done),
-                        icon: Icon(Icons.check),
-                      ),
-                    ),
-                  ],
-                ),
-                crossFadeState: _drawing ? CrossFadeState.showSecond : CrossFadeState.showFirst,
-                duration: Duration(milliseconds: 200));
-
-            final bool canAttachAudio = widget.index != trayIndex && !widget.returnResult;
-            final bool isAudioPlaying = _audioDraft != null &&
-                _audioPlayback.isPlaying &&
-                _audioPlayback.path == _audioDraft!.sourcePath;
-
-            var editButtons = Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: FilledButton.tonalIcon(
-                      onPressed: _addText,
-                      label: Text(AppLocalizations.of(context)!.addText, overflow: TextOverflow.ellipsis),
-                      icon: Icon(Icons.format_size),
-                    ),
-                  ),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: drawButton,
-                  ),
-                  if (canAttachAudio) ...[
-                    SizedBox(width: 8),
-                    IconButton.filledTonal(
-                      tooltip: AppLocalizations.of(context)!.stickerAudio,
-                      style: _audioDraft != null
-                          ? IconButton.styleFrom(
-                              backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-                              foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
-                            )
-                          : null,
-                      onPressed: _exporting ? null : _openAudioSheet,
-                      icon: _loadingAudio
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Icon(_audioDraft != null ? Icons.volume_up : Icons.audiotrack),
-                    ),
-                  ],
-                ],
-              ),
-            );
-
-            final Widget audioPreviewBar = _audioDraft == null
-                ? const SizedBox.shrink()
-                : Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.secondaryContainer.withAlpha(150),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Row(
-                        children: [
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            icon: Icon(isAudioPlaying ? Icons.pause_circle : Icons.play_circle),
-                            color: Theme.of(context).colorScheme.primary,
-                            onPressed: _toggleAudioPreview,
-                          ),
-                          const SizedBox(width: 4),
-                          Expanded(
-                            child: InkWell(
-                              onTap: _exporting ? null : _openAudioSheet,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    _audioDraft!.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(context).textTheme.labelLarge,
-                                  ),
-                                  Text(
-                                    '${(_audioDraft!.selectedDurationMs / 1000).toStringAsFixed(1)}s · ${AppLocalizations.of(context)!.tapToTrimAudio}',
-                                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                                        ),
-                                  ),
-                                ],
+                  final colorButtons = AnimatedCrossFade(
+                    sizeCurve: _curve,
+                    firstCurve: _curve,
+                    secondCurve: _curve,
+                    firstChild: Container(),
+                    secondChild: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: colors.getRange(0, (colors.length / 2).floor()).map((c) {
+                            return ColorButton(
+                              c,
+                              size: buttonSize,
+                              onTap: () => _setColor(c),
+                              active: c == _brushColor,
+                            );
+                          }).toList(),
+                        ),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: colors
+                              .getRange((colors.length / 2).floor() + 1, colors.length)
+                              .map(
+                                (c) => ColorButton(
+                                  c,
+                                  size: buttonSize,
+                                  onTap: () => _setColor(c),
+                                  active: c == _brushColor,
+                                ),
+                              )
+                              .toList(),
+                        ),
+                        SizedBox(
+                          height: 10,
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          child: Row(
+                            children: [
+                              Container(
+                                decoration: BoxDecoration(color: _brushColor, borderRadius: BorderRadius.circular(10)),
+                                height: 7,
+                                width: 7,
                               ),
+                              Expanded(
+                                child: Slider(
+                                  activeColor: _brushColor,
+                                  min: 7,
+                                  max: 150,
+                                  value: _brushSize,
+                                  onChanged: (value) {
+                                    setState(() {
+                                      _brushSize = value;
+                                    });
+                                  },
+                                ),
+                              ),
+                              Container(
+                                decoration: BoxDecoration(color: _brushColor, borderRadius: BorderRadius.circular(25)),
+                                height: 25,
+                                width: 25,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    crossFadeState: _drawing ? CrossFadeState.showSecond : CrossFadeState.showFirst,
+                    duration: Duration(milliseconds: 200),
+                  );
+
+                  final drawButton = AnimatedCrossFade(
+                    firstChild: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        FilledButton.tonalIcon(
+                          onPressed: () {
+                            setState(() {
+                              _drawing = true;
+                            });
+                          },
+                          label: Text(AppLocalizations.of(context)!.draw),
+                          icon: Icon(Icons.draw),
+                        ),
+                      ],
+                    ),
+                    secondChild: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Theme(
+                          data: ThemeData(
+                            colorScheme: ColorScheme.fromSeed(
+                              seedColor: Colors.green,
+                              brightness: Theme.of(context).brightness,
                             ),
                           ),
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            tooltip: AppLocalizations.of(context)!.edit,
-                            icon: const Icon(Icons.tune, size: 20),
-                            onPressed: _exporting ? null : _openAudioSheet,
+                          child: FilledButton.icon(
+                            onPressed: () {
+                              setState(() {
+                                _drawing = false;
+                              });
+                            },
+                            label: Text(AppLocalizations.of(context)!.done),
+                            icon: Icon(Icons.check),
                           ),
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            tooltip: AppLocalizations.of(context)!.removeAudio,
-                            icon: const Icon(Icons.close, size: 20),
-                            onPressed: _exporting ? null : _removeAudio,
+                        ),
+                      ],
+                    ),
+                    crossFadeState: _drawing ? CrossFadeState.showSecond : CrossFadeState.showFirst,
+                    duration: Duration(milliseconds: 200),
+                  );
+
+                  final bool canAttachAudio = widget.index != trayIndex && !widget.returnResult;
+                  final bool isAudioPlaying =
+                      _audioDraft != null && _audioPlayback.isPlaying && _audioPlayback.path == _audioDraft!.sourcePath;
+
+                  var editButtons = Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Expanded(
+                          child: FilledButton.tonalIcon(
+                            onPressed: _addText,
+                            label: Text(AppLocalizations.of(context)!.addText, overflow: TextOverflow.ellipsis),
+                            icon: Icon(Icons.format_size),
+                          ),
+                        ),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: drawButton,
+                        ),
+                        if (canAttachAudio) ...[
+                          SizedBox(width: 8),
+                          IconButton.filledTonal(
+                            tooltip: AppLocalizations.of(context)!.stickerAudio,
+                            style: _audioDraft != null
+                                ? IconButton.styleFrom(
+                                    backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+                                    foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
+                                  )
+                                : null,
+                            onPressed: _exporting ? null : _openAudioSheet,
+                            icon: _loadingAudio
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : Icon(_audioDraft != null ? Icons.volume_up : Icons.audiotrack),
                           ),
                         ],
-                      ),
+                      ],
                     ),
                   );
 
-            final Widget optionsMapTab = _supportsOptionsMap
-                ? StickerOptionsMapTab(
-                    analysis: _optionsAnalysis,
-                    selected: _selectedOption,
-                    loading: _analyzingOptions,
-                    error: _optionsError,
-                    hasAudio: _audioDraft != null,
-                    audioDurationMs: _audioDraft?.selectedDurationMs ?? 0,
-                    stereoAudio: _stereoAudio,
-                    syncMs: _syncMs,
-                    fitMode: _fitMode,
-                    onSelectCell: (cell) {
-                      setState(() => _selectedOption = cell);
-                    },
-                    onStereoChanged: (val) {
-                      setState(() => _stereoAudio = val);
-                    },
-                    onSyncMsChanged: (ms) {
-                      setState(() => _syncMs = ms);
-                    },
-                    onFitModeChanged: (mode) {
-                      if (_fitMode == mode) return;
-                      setState(() => _fitMode = mode);
-                      _triggerAnalyzeOptions();
-                    },
-                    onRecalculate: _triggerAnalyzeOptions,
-                  )
-                : const SizedBox.shrink();
-
-            final imageDisplay = LayoutBuilder(builder: (context, constraints) {
-              final newScaleFactor = constraints.biggest.width / 512;
-              if (scaleFactor != newScaleFactor) {
-                if (scaleFactor == 0) {
-                  scaleFactor = newScaleFactor;
-                  // We have to do this after loading from json
-                  // We cannot do this in initState because scaleFactor cannot be defined there.
-                  denormalizeTexts();
-                } else {
-                  // The canvas was resized, e.g. on rotation; texts are in canvas coordinates.
-                  _scaleTexts(newScaleFactor / scaleFactor);
-                  scaleFactor = newScaleFactor;
-                }
-                for (final layer in _layers) {
-                  if (layer is DrawLayer) {
-                    layer.painter.scaleFactor = scaleFactor;
-                  }
-                }
-              }
-              return Container(
-                decoration: BoxDecoration(borderRadius: BorderRadius.circular(24)),
-                clipBehavior: Clip.antiAlias,
-                child: RepaintBoundary(
-                  key: _rbKey,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.start,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        color: Colors.black,
-                        child: AspectRatio(
-                          aspectRatio: 1,
-                          child: CustomPaint(
-                            painter: CheckerPainter(context, sizeCallback: (size) {
-                              if (imageSize != size) {
-                                imageSize = size;
-
-                                if (size.aspectRatio != 1) {
-                                  // That should never happen
-                                  print("Aspect ratio of sticker should be 1");
-                                }
-                                WidgetsBinding.instance.addPostFrameCallback(
-                                  (timeStamp) => setState(() {}),
-                                );
-                              }
-                            }),
-                            child: MatrixGestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onGestureStart: onGestureStart,
-                              onMatrixUpdate: (_, translationDeltaMatrix, scaleDeltaMatrix, rotationDeltaMatrix) =>
-                                  onMatrixUpdate(translationDeltaMatrix, scaleDeltaMatrix, rotationDeltaMatrix),
-                              child: Stack(children: [
-                                if (widget.mediaType == StickerMediaType.picture || _isWebpVideo)
-                                  Image.file(_source)
-                                else if (_controller != null && _controller!.value.isInitialized)
-                                  Center(
-                                    child: AspectRatio(
-                                      aspectRatio: _controller!.value.aspectRatio,
-                                      child: VideoPlayer(_controller!),
-                                    ),
-                                  )
-                                else
-                                  const SizedBox.expand(),
-                                // The layers are captured from here on export, without the background.
-                                Positioned.fill(
-                                  child: RepaintBoundary(
-                                    key: _layersKey,
-                                    child: Stack(
-                                      children: _layers.map((e) => Positioned.fill(child: e)).toList(),
+                  final Widget audioPreviewBar = _audioDraft == null
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: Theme.of(context).colorScheme.secondaryContainer.withAlpha(150),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Row(
+                              children: [
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  icon: Icon(isAudioPlaying ? Icons.pause_circle : Icons.play_circle),
+                                  color: Theme.of(context).colorScheme.primary,
+                                  onPressed: _toggleAudioPreview,
+                                ),
+                                const SizedBox(width: 4),
+                                Expanded(
+                                  child: InkWell(
+                                    onTap: _exporting ? null : _openAudioSheet,
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          _audioDraft!.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(context).textTheme.labelLarge,
+                                        ),
+                                        Text(
+                                          '${(_audioDraft!.selectedDurationMs / 1000).toStringAsFixed(1)}s · ${AppLocalizations.of(context)!.tapToTrimAudio}',
+                                          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
-                              ]),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: AppLocalizations.of(context)!.edit,
+                                  icon: const Icon(Icons.tune, size: 20),
+                                  onPressed: _exporting ? null : _openAudioSheet,
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: AppLocalizations.of(context)!.removeAudio,
+                                  icon: const Icon(Icons.close, size: 20),
+                                  onPressed: _exporting ? null : _removeAudio,
+                                ),
+                              ],
                             ),
                           ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            });
+                        );
 
-            final undoButtons = AnimatedCrossFade(
-              sizeCurve: _curve,
-              firstCurve: _curve,
-              secondCurve: _curve,
-              firstChild: Container(),
-              secondChild: Padding(
-                padding: isHorizontal ? EdgeInsets.zero : EdgeInsets.only(top: 12),
-                child: Row(children: [
-                  IconButton.filledTonal(
-                    tooltip: AppLocalizations.of(context)!.undo,
-                    onPressed: !_hasDrawings && _clearedLayers == null ? null : _undoDrawing,
-                    icon: Icon(Icons.undo),
-                  ),
-                  SizedBox(
-                    width: 8,
-                  ),
-                  IconButton.filledTonal(
-                    tooltip: AppLocalizations.of(context)!.redo,
-                    onPressed: _undo.isEmpty
-                        ? null
-                        : () {
-                            setState(() {
-                              switch (_undo.removeLast()) {
-                                case StrokeUndoEntry(:final stroke, :final painter):
-                                  painter.strokes.add(stroke);
-                                  painter.repaint();
-                                case ClearUndoEntry():
-                                  _removeDrawings();
-                              }
-                            });
+                  final Widget optionsMapTab = _supportsOptionsMap
+                      ? StickerOptionsMapTab(
+                          analysis: _optionsAnalysis,
+                          selected: _selectedOption,
+                          loading: _analyzingOptions,
+                          error: _optionsError,
+                          hasAudio: _audioDraft != null,
+                          audioDurationMs: _audioDraft?.selectedDurationMs ?? 0,
+                          stereoAudio: _stereoAudio,
+                          syncMs: _syncMs,
+                          fitMode: _fitMode,
+                          onSelectCell: (cell) {
+                            setState(() => _selectedOption = cell);
                           },
-                    icon: Icon(Icons.redo),
-                  ),
-                  SizedBox(
-                    width: 8,
-                  ),
-                  Expanded(
-                    child: Tooltip(
-                      message: AppLocalizations.of(context)!.clearDrawings,
-                      child: FilledButton.tonalIcon(
-                        onPressed: _hasDrawings ? _clearDrawings : null,
-                        label: Text(AppLocalizations.of(context)!.clear),
-                        icon: Icon(Icons.delete),
-                      ),
-                    ),
-                  ),
-                ]),
-              ),
-              crossFadeState: _drawing ? CrossFadeState.showSecond : CrossFadeState.showFirst,
-              duration: Duration(milliseconds: 200),
-            );
+                          onStereoChanged: (val) {
+                            setState(() => _stereoAudio = val);
+                          },
+                          onSyncMsChanged: (ms) {
+                            setState(() => _syncMs = ms);
+                          },
+                          onFitModeChanged: (mode) {
+                            if (_fitMode == mode) return;
+                            setState(() => _fitMode = mode);
+                            _triggerAnalyzeOptions();
+                          },
+                          onRecalculate: _triggerAnalyzeOptions,
+                        )
+                      : const SizedBox.shrink();
 
-            var doneButton = Row(
-              children: [
-                if (_editsExistingSticker)
-                  FilledButton.tonal(
-                    onPressed: _exporting
-                        ? null
-                        : () async {
-                            await addSticker(context, replace: true);
-                          },
-                    child: Text(AppLocalizations.of(context)!.replace),
-                  ),
-                if (_editsExistingSticker)
-                  SizedBox(
-                    width: 16,
-                  ),
-                Expanded(
-                  child: FilledButton.icon(
-                    icon: Icon(Icons.done),
-                    onPressed: _exporting
-                        ? null
-                        : () async {
-                            await addSticker(context);
-                          },
-                    label: Text(AppLocalizations.of(context)!.addToPack),
-                  ),
-                ),
-              ],
-            );
-            if (isHorizontal) {
-              final double halfWidth = min(constraints.maxHeight - 16, min(500, constraints.maxWidth / 2 - 16));
-              return Padding(
-                padding: const EdgeInsets.all(8.0),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: 1024),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        ConstrainedBox(
-                          constraints: BoxConstraints(maxWidth: halfWidth),
-                          child: imageDisplay,
+                  final imageDisplay = LayoutBuilder(
+                    builder: (context, constraints) {
+                      final newScaleFactor = constraints.biggest.width / 512;
+                      if (scaleFactor != newScaleFactor) {
+                        if (scaleFactor == 0) {
+                          scaleFactor = newScaleFactor;
+                          // We have to do this after loading from json
+                          // We cannot do this in initState because scaleFactor cannot be defined there.
+                          denormalizeTexts();
+                        } else {
+                          // The canvas was resized, e.g. on rotation; texts are in canvas coordinates.
+                          _scaleTexts(newScaleFactor / scaleFactor);
+                          scaleFactor = newScaleFactor;
+                        }
+                        for (final layer in _layers) {
+                          if (layer is DrawLayer) {
+                            layer.painter.scaleFactor = scaleFactor;
+                          }
+                        }
+                      }
+                      return Container(
+                        decoration: BoxDecoration(borderRadius: BorderRadius.circular(24)),
+                        clipBehavior: Clip.antiAlias,
+                        child: RepaintBoundary(
+                          key: _rbKey,
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.start,
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                color: Colors.black,
+                                child: AspectRatio(
+                                  aspectRatio: 1,
+                                  child: CustomPaint(
+                                    painter: CheckerPainter(
+                                      context,
+                                      sizeCallback: (size) {
+                                        if (imageSize != size) {
+                                          imageSize = size;
+
+                                          if (size.aspectRatio != 1) {
+                                            // That should never happen
+                                            print("Aspect ratio of sticker should be 1");
+                                          }
+                                          WidgetsBinding.instance.addPostFrameCallback(
+                                            (timeStamp) => setState(() {}),
+                                          );
+                                        }
+                                      },
+                                    ),
+                                    child: MatrixGestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onGestureStart: onGestureStart,
+                                      onMatrixUpdate:
+                                          (_, translationDeltaMatrix, scaleDeltaMatrix, rotationDeltaMatrix) =>
+                                              onMatrixUpdate(
+                                                translationDeltaMatrix,
+                                                scaleDeltaMatrix,
+                                                rotationDeltaMatrix,
+                                              ),
+                                      child: Stack(
+                                        children: [
+                                          if (widget.mediaType == StickerMediaType.picture || _isWebpVideo)
+                                            Image.file(_source)
+                                          else if (_controller != null && _controller!.value.isInitialized)
+                                            Center(
+                                              child: AspectRatio(
+                                                aspectRatio: _controller!.value.aspectRatio,
+                                                child: VideoPlayer(_controller!),
+                                              ),
+                                            )
+                                          else
+                                            const SizedBox.expand(),
+                                          // The layers are captured from here on export, without the background.
+                                          Positioned.fill(
+                                            child: RepaintBoundary(
+                                              key: _layersKey,
+                                              child: Stack(
+                                                children: _layers.map((e) => Positioned.fill(child: e)).toList(),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                        SizedBox(
-                          width: 12,
-                        ),
-                        ConstrainedBox(
-                          constraints: BoxConstraints(maxWidth: halfWidth),
-                          child: AspectRatio(
-                            aspectRatio: 1,
-                            child: SingleChildScrollView(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  editButtons,
-                                  colorButtons,
-                                  undoButtons,
-                                  if (_drawing) SizedBox(height: 12),
-                                  audioPreviewBar,
-                                  optionsMapTab,
-                                  doneButton,
-                                ],
+                      );
+                    },
+                  );
+
+                  final undoButtons = AnimatedCrossFade(
+                    sizeCurve: _curve,
+                    firstCurve: _curve,
+                    secondCurve: _curve,
+                    firstChild: Container(),
+                    secondChild: Padding(
+                      padding: isHorizontal ? EdgeInsets.zero : EdgeInsets.only(top: 12),
+                      child: Row(
+                        children: [
+                          IconButton.filledTonal(
+                            tooltip: AppLocalizations.of(context)!.undo,
+                            onPressed: !_hasDrawings && _clearedLayers == null ? null : _undoDrawing,
+                            icon: Icon(Icons.undo),
+                          ),
+                          SizedBox(
+                            width: 8,
+                          ),
+                          IconButton.filledTonal(
+                            tooltip: AppLocalizations.of(context)!.redo,
+                            onPressed: _undo.isEmpty
+                                ? null
+                                : () {
+                                    setState(() {
+                                      switch (_undo.removeLast()) {
+                                        case StrokeUndoEntry(:final stroke, :final painter):
+                                          painter.strokes.add(stroke);
+                                          painter.repaint();
+                                        case ClearUndoEntry():
+                                          _removeDrawings();
+                                      }
+                                    });
+                                  },
+                            icon: Icon(Icons.redo),
+                          ),
+                          SizedBox(
+                            width: 8,
+                          ),
+                          Expanded(
+                            child: Tooltip(
+                              message: AppLocalizations.of(context)!.clearDrawings,
+                              child: FilledButton.tonalIcon(
+                                onPressed: _hasDrawings ? _clearDrawings : null,
+                                label: Text(AppLocalizations.of(context)!.clear),
+                                icon: Icon(Icons.delete),
                               ),
                             ),
                           ),
-                        )
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            }
-            return Padding(
-              padding: const EdgeInsets.all(12.0),
-              child: Center(
-                child: SingleChildScrollView(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: 512),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        editButtons,
-                        colorButtons,
-                        imageDisplay,
-                        undoButtons,
-                        SizedBox(height: 12),
-                        audioPreviewBar,
-                        optionsMapTab,
-                        doneButton,
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            );
-          }),
-        ),
-      ),
-      if (_message != null) ...[
-        Positioned.fill(
-          child: ModalBarrier(
-            dismissible: false,
-            color: Theme.of(context).colorScheme.surface.withAlpha(200),
-          ),
-        ),
-        Positioned.fill(
-          child: IgnorePointer(
-            // Outside the Scaffold, so it needs its own Material for text styling
-            child: Material(
-              type: MaterialType.transparency,
-              child: Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Text(
-                      AppLocalizations.of(context)!.exporting,
-                      style: Theme.of(context).textTheme.displaySmall,
-                    ),
-                    const SizedBox(
-                      height: 12,
-                    ),
-                    SizedBox(
-                      height: 64,
-                      width: 64,
-                      child: CircularProgressIndicator(
-                        year2023: false,
-                        value: _exportProgress,
+                        ],
                       ),
                     ),
-                    const SizedBox(
-                      height: 12,
+                    crossFadeState: _drawing ? CrossFadeState.showSecond : CrossFadeState.showFirst,
+                    duration: Duration(milliseconds: 200),
+                  );
+
+                  var doneButton = Row(
+                    children: [
+                      if (_editsExistingSticker)
+                        FilledButton.tonal(
+                          onPressed: _exporting
+                              ? null
+                              : () async {
+                                  await addSticker(context, replace: true);
+                                },
+                          child: Text(AppLocalizations.of(context)!.replace),
+                        ),
+                      if (_editsExistingSticker)
+                        SizedBox(
+                          width: 16,
+                        ),
+                      Expanded(
+                        child: FilledButton.icon(
+                          icon: Icon(Icons.done),
+                          onPressed: _exporting
+                              ? null
+                              : () async {
+                                  await addSticker(context);
+                                },
+                          label: Text(AppLocalizations.of(context)!.addToPack),
+                        ),
+                      ),
+                    ],
+                  );
+                  if (isHorizontal) {
+                    final double halfWidth = min(constraints.maxHeight - 16, min(500, constraints.maxWidth / 2 - 16));
+                    return Padding(
+                      padding: const EdgeInsets.all(8.0),
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: 1024),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              ConstrainedBox(
+                                constraints: BoxConstraints(maxWidth: halfWidth),
+                                child: imageDisplay,
+                              ),
+                              SizedBox(
+                                width: 12,
+                              ),
+                              ConstrainedBox(
+                                constraints: BoxConstraints(maxWidth: halfWidth),
+                                child: AspectRatio(
+                                  aspectRatio: 1,
+                                  child: SingleChildScrollView(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                                      children: [
+                                        editButtons,
+                                        colorButtons,
+                                        undoButtons,
+                                        if (_drawing) SizedBox(height: 12),
+                                        audioPreviewBar,
+                                        optionsMapTab,
+                                        doneButton,
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+                  return Padding(
+                    padding: const EdgeInsets.all(12.0),
+                    child: Center(
+                      child: SingleChildScrollView(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: 512),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              editButtons,
+                              colorButtons,
+                              imageDisplay,
+                              undoButtons,
+                              SizedBox(height: 12),
+                              audioPreviewBar,
+                              optionsMapTab,
+                              doneButton,
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
-                    Text(
-                      _message ?? "",
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
-                ),
+                  );
+                },
               ),
             ),
           ),
-        ),
-      ],
-    ],
-  ),
-);
+          if (_message != null) ...[
+            Positioned.fill(
+              child: ModalBarrier(
+                dismissible: false,
+                color: Theme.of(context).colorScheme.surface.withAlpha(200),
+              ),
+            ),
+            Positioned.fill(
+              child: IgnorePointer(
+                // Outside the Scaffold, so it needs its own Material for text styling
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Text(
+                          AppLocalizations.of(context)!.exporting,
+                          style: Theme.of(context).textTheme.displaySmall,
+                        ),
+                        const SizedBox(
+                          height: 12,
+                        ),
+                        SizedBox(
+                          height: 64,
+                          width: 64,
+                          child: CircularProgressIndicator(
+                            year2023: false,
+                            value: _exportProgress,
+                          ),
+                        ),
+                        const SizedBox(
+                          height: 12,
+                        ),
+                        Text(
+                          _message ?? "",
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   void _addText() {
@@ -1112,7 +1143,9 @@ class _EditPageState extends State<EditPage> {
 
       final editorData = EditorData(
         background: _source.path,
-        layers: _layers.map((layer) => layer is TextLayer ? TextLayer(_normalized(layer.text), rbKey: _rbKey) : layer).toList(),
+        layers: _layers
+            .map((layer) => layer is TextLayer ? TextLayer(_normalized(layer.text), rbKey: _rbKey) : layer)
+            .toList(),
         audioSource: encodedAudio != null ? encodedAudio.outputPath : null,
         audioTitle: encodedAudio != null ? _audioDraft?.title : null,
         audioStartMs: encodedAudio != null ? 0 : null,
@@ -1142,13 +1175,14 @@ class _EditPageState extends State<EditPage> {
     } on Exception catch (e) {
       if (mounted) {
         showDialog(
-            context: context,
-            builder: (context) {
-              return ErrorDialog(
-                title: AppLocalizations.of(context)!.couldntExportSticker,
-                message: AppLocalizations.of(context)!.errorMessage + e.toString(),
-              );
-            });
+          context: context,
+          builder: (context) {
+            return ErrorDialog(
+              title: AppLocalizations.of(context)!.couldntExportSticker,
+              message: AppLocalizations.of(context)!.errorMessage + e.toString(),
+            );
+          },
+        );
       }
     } finally {
       if (tempEncodedAudioPath != null) {
@@ -1243,8 +1277,8 @@ class _EditPageState extends State<EditPage> {
             _message = attempt == 0
                 ? l10n.firstAttempt
                 : attempt == attempts - 1
-                    ? l10n.thirdAttempt
-                    : l10n.secondAttempt;
+                ? l10n.thirdAttempt
+                : l10n.secondAttempt;
             _exportProgress = progress;
           });
         },
@@ -1354,7 +1388,7 @@ class _EditPageState extends State<EditPage> {
               child: Text(
                 AppLocalizations.of(context)!.ok,
               ),
-            )
+            ),
           ],
         ),
       );
@@ -1414,8 +1448,9 @@ class _EditPageState extends State<EditPage> {
   void _setColor(Color c) async {
     if (c == Colors.transparent) {
       _pickedColor = await showDialog(
-          context: context,
-          builder: (context) => EyedropperDialog(_rbKey.currentContext!.findRenderObject() as RenderRepaintBoundary));
+        context: context,
+        builder: (context) => EyedropperDialog(_rbKey.currentContext!.findRenderObject() as RenderRepaintBoundary),
+      );
       c = _pickedColor!;
     }
     setState(() {
@@ -1423,8 +1458,7 @@ class _EditPageState extends State<EditPage> {
     });
   }
 
-  bool get _hasDrawings =>
-      _layers.whereType<DrawLayer>().any((layer) => layer.painter.strokes.isNotEmpty);
+  bool get _hasDrawings => _layers.whereType<DrawLayer>().any((layer) => layer.painter.strokes.isNotEmpty);
 
   void _clearDrawings() {
     _removeDrawings();

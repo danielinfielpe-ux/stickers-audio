@@ -337,5 +337,119 @@
   "waSoundCopyCode": "Copy code",
   "waSoundCodeCopied": "Copied!",
   "waSoundRetryPhone": "Use another phone number",
-  "waSoundAddSilentFallback": "Or add pack without audio (standard WhatsApp API)"
+  "waSoundAddSilentFallback": "Or add pack without audio (standard WhatsApp API)",
+  "downloadFromLink": "Download from link",
+  "linkDownloaderTitle": "Download from link",
+  "pasteTwitterOrPinterestLink": "Paste X, Pinterest, TikTok, or Instagram link",
+  "paste": "Paste",
+  "pasteDetectedLink": "Paste detected link",
+  "fetchMedia": "Fetch media",
+  "fetchingMedia": "Fetching media...",
+  "selectMediaItems": "Select items ({count} selected)",
+  "@selectMediaItems": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "qualityLabel": "Quality",
+  "stickerModeLabel": "Sticker type",
+  "modeStatic": "Static",
+  "modeAnimated": "Animated",
+  "modeWithAudio": "With audio",
+  "modeAnimatedRequiresVideoOrGif": "Requires a GIF or video",
+  "modeNoEmbeddedAudioHint": "No embedded audio detected — you can pick a local sound or MyInstants audio",
+  "frameTimeLabel": "Frame for static sticker",
+  "destinationPack": "Destination pack",
+  "newPack": "New pack",
+  "noCompatiblePacks": "No compatible packs with free slots. Create one.",
+  "packSlotsCount": "{count}/30 stickers",
+  "@packSlotsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "saveToDevice": "Save",
+  "editFirst": "Edit",
+  "addDirect": "Add direct",
+  "downloadingMediaProgress": "Downloading... {percent}%",
+  "@downloadingMediaProgress": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "downloadingMedia": "Downloading media...",
+  "processingSticker": "Creating sticker...",
+  "savedToDevice": "Saved to your device",
+  "addedToPackSuccess": "Added to \"{pack}\"",
+  "@addedToPackSuccess": {
+    "placeholders": {
+      "pack": {
+        "type": "String"
+      }
+    }
+  },
+  "viewPack": "Open pack",
+  "recentLinks": "Recent links",
+  "fromLinkSubtitle": "Paste an X, Pinterest, TikTok, or Instagram URL",
+  "linkMediaErrorInvalid": "Enter a valid X, Pinterest, TikTok, or Instagram link.",
+  "linkMediaErrorUnsupported": "Only X, Pinterest, TikTok, and Instagram links are supported.",
+  "linkMediaErrorNotFound": "Post or pin not found, or it is private.",
+  "linkMediaErrorNoMedia": "No downloadable image, GIF, or video was found.",
+  "linkMediaErrorTooLarge": "The media file exceeds the 80 MB limit.",
+  "linkMediaErrorTimeout": "Connection timed out. Please try again.",
+  "linkMediaErrorNetwork": "Network error while fetching media.",
+  "addStaticSticker": "Add static sticker",
+  "imageGallery": "Image (Gallery)",
+  "imageGallerySubtitle": "Select one or more images from your gallery",
+  "imageFile": "Image (File picker)",
+  "imageFileSubtitle": "Select image files from your device",
+  "selectImage": "Select image",
+  "carouselSelectionCount": "Carousel · {selected}/{total} selected",
+  "@carouselSelectionCount": {
+    "placeholders": {
+      "selected": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "selectAllItems": "Select all",
+  "onlyCurrentItem": "Only current",
+  "savedMultipleToDevice": "Saved {count} files to your device",
+  "@savedMultipleToDevice": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "addedMultipleToPackSuccess": "Added {count} stickers to \"{pack}\"",
+  "@addedMultipleToPackSuccess": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "pack": {
+        "type": "String"
+      }
+    }
+  },
+  "videoOverOneMinuteNotice": "Video is {duration}. Stickers are limited to 60s (with audio) or 10s (silent) — choose your fragment below.",
+  "@videoOverOneMinuteNotice": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "videoTooLongForSticker": "Videos over 10 minutes cannot be converted to stickers directly, but you can still save the video.",
+  "clipStartLabel": "Fragment to use"
 }

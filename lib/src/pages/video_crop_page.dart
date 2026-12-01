@@ -28,12 +28,18 @@ class VideoCropPage extends StatefulWidget {
   final int index;
   final String imagePath;
   final bool returnResult;
+  final bool? initialKeepAudio;
+  final bool openAudioSheetOnStart;
+  final int? maxInitialClipMs;
 
   const VideoCropPage({
     required this.pack,
     required this.index,
     required this.imagePath,
     this.returnResult = false,
+    this.initialKeepAudio,
+    this.openAudioSheetOnStart = false,
+    this.maxInitialClipMs,
     super.key,
   });
 
@@ -129,25 +135,26 @@ class _VideoCropPageState extends State<VideoCropPage> {
     final cellExtent = math.max(VideoTrimBar.defaultHeight, trackWidth / _thumbnailCount);
     final shortSide = (cellExtent * MediaQuery.devicePixelRatioOf(context)).ceil();
 
-    _thumbnailSubscription = loadVideoThumbnails(
-      widget.imagePath,
-      isGif: _isGif,
-      count: _thumbnailCount,
-      shortSide: shortSide,
-    ).listen(
-      (thumbnail) {
-        final (index, image) = thumbnail;
-        if (!mounted) {
-          image.dispose();
-          return;
-        }
-        setState(() {
-          _thumbnails[index]?.dispose();
-          _thumbnails = [..._thumbnails]..[index] = image;
-        });
-      },
-      onError: (e) => debugPrint("Failed to load thumbnails: $e"),
-    );
+    _thumbnailSubscription =
+        loadVideoThumbnails(
+          widget.imagePath,
+          isGif: _isGif,
+          count: _thumbnailCount,
+          shortSide: shortSide,
+        ).listen(
+          (thumbnail) {
+            final (index, image) = thumbnail;
+            if (!mounted) {
+              image.dispose();
+              return;
+            }
+            setState(() {
+              _thumbnails[index]?.dispose();
+              _thumbnails = [..._thumbnails]..[index] = image;
+            });
+          },
+          onError: (e) => debugPrint("Failed to load thumbnails: $e"),
+        );
   }
 
   Future<void> _initGif() async {
@@ -184,39 +191,50 @@ class _VideoCropPageState extends State<VideoCropPage> {
       viewType: VideoViewType.textureView,
       videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
     );
-    _controller!.initialize().onError((e, st) {
-      if (mounted) {
-        showDialog(
-          context: context,
-          builder: (context) {
-            return ErrorDialog(
-              title: AppLocalizations.of(context)!.couldntLoadVideo,
-              message: e.toString(),
-            );
-          },
-        ).then((_) {
-          if (mounted) Navigator.of(context).pop();
+    _controller!
+        .initialize()
+        .onError((e, st) {
+          if (mounted) {
+            showDialog(
+              context: context,
+              builder: (context) {
+                return ErrorDialog(
+                  title: AppLocalizations.of(context)!.couldntLoadVideo,
+                  message: e.toString(),
+                );
+              },
+            ).then((_) {
+              if (mounted) Navigator.of(context).pop();
+            });
+          }
+        })
+        .then((_) {
+          if (mounted) {
+            final durMs = _controller?.value.duration.inMilliseconds ?? 0;
+            final maxClip = widget.maxInitialClipMs;
+            if (maxClip != null && durMs > maxClip && maxClip > 0) {
+              _range = RangeValues(0.0, (maxClip / durMs).clamp(0.02, 1.0));
+            }
+            setState(() {
+              _ready = true;
+            });
+          }
         });
-      }
-    }).then((_) {
-      if (mounted) {
-        setState(() {
-          _ready = true;
-        });
-      }
-    });
     _controller!.addListener(_videoListener);
     _controller!.setVolume(0);
-    AudioService.probeAudio(widget.imagePath).then((probe) {
-      if (!mounted) return;
-      if (probe.hasAudio && probe.durationMs >= minSoundStickerMs) {
-        setState(() {
-          _hasAudio = true;
-          _keepAudio = true;
-        });
-        _controller?.setVolume(1);
-      }
-    }).catchError((_) {});
+    AudioService.probeAudio(widget.imagePath)
+        .then((probe) {
+          if (!mounted) return;
+          if (probe.hasAudio && probe.durationMs >= minSoundStickerMs) {
+            final keep = widget.initialKeepAudio ?? true;
+            setState(() {
+              _hasAudio = true;
+              _keepAudio = keep;
+            });
+            _controller?.setVolume(keep ? 1 : 0);
+          }
+        })
+        .catchError((_) {});
   }
 
   void _videoListener() {
@@ -341,9 +359,7 @@ class _VideoCropPageState extends State<VideoCropPage> {
                                 gaplessPlayback: true,
                               )
                             : null,
-                        videoAspectRatio: _isGif && _gifInfo != null
-                            ? _gifInfo!.width / _gifInfo!.height
-                            : null,
+                        videoAspectRatio: _isGif && _gifInfo != null ? _gifInfo!.width / _gifInfo!.height : null,
                         rotationDegrees: _rotationDegrees,
                         aspectRatio: _aspectRatio,
                         onCropChanged: (rect) {
@@ -369,8 +385,8 @@ class _VideoCropPageState extends State<VideoCropPage> {
                           Text(
                             _formatDuration(_effectiveDuration * _range.start),
                             style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                                ),
+                              color: Theme.of(context).colorScheme.onSurfaceVariant,
+                            ),
                           ),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -384,16 +400,16 @@ class _VideoCropPageState extends State<VideoCropPage> {
                                 _speed,
                               ),
                               style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                                    fontWeight: FontWeight.bold,
-                                    color: Theme.of(context).colorScheme.primary,
-                                  ),
+                                fontWeight: FontWeight.bold,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
                             ),
                           ),
                           Text(
                             _formatDuration(_effectiveDuration * _range.end),
                             style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                                ),
+                              color: Theme.of(context).colorScheme.onSurfaceVariant,
+                            ),
                           ),
                         ],
                       ),
@@ -407,12 +423,9 @@ class _VideoCropPageState extends State<VideoCropPage> {
                       thumbnails: _thumbnails,
                       thumbnailRotation: _rotationDegrees,
                       showPlayhead: !_isGif && _ready && (_controller?.value.duration.inMilliseconds ?? 0) > 0,
-                      playbackPosition: (_ready &&
-                              _controller != null &&
-                              _controller!.value.duration > Duration.zero)
-                          ? (_controller!.value.position.inMilliseconds /
-                                  _controller!.value.duration.inMilliseconds)
-                              .clamp(0.0, 1.0)
+                      playbackPosition: (_ready && _controller != null && _controller!.value.duration > Duration.zero)
+                          ? (_controller!.value.position.inMilliseconds / _controller!.value.duration.inMilliseconds)
+                                .clamp(0.0, 1.0)
                           : null,
                       onChangeStart: (_) {
                         _controller?.pause();
@@ -628,12 +641,14 @@ class _VideoCropPageState extends State<VideoCropPage> {
             print("Transcoding failed!");
             if (mounted) {
               showDialog(
-                  context: context,
-                  builder: (context) {
-                    return ErrorDialog(
-                        title: AppLocalizations.of(context)!.trimFailed,
-                        message: AppLocalizations.of(context)!.trimFailedMsg);
-                  });
+                context: context,
+                builder: (context) {
+                  return ErrorDialog(
+                    title: AppLocalizations.of(context)!.trimFailed,
+                    message: AppLocalizations.of(context)!.trimFailedMsg,
+                  );
+                },
+              );
             }
             throw Exception();
           }
@@ -655,8 +670,9 @@ class _VideoCropPageState extends State<VideoCropPage> {
           returnResult: widget.returnResult,
           originalAudioSource: (!_isGif && _hasAudio) ? widget.imagePath : null,
           originalAudioStartMs: (!_isGif && _hasAudio) ? trimStartMs : null,
-          originalAudioEndMs: (!_isGif && _hasAudio) ? clampedTrimEndMs : null,
+          originalAudioEndMs: (!_isGif && _range.end > _range.start && _hasAudio) ? clampedTrimEndMs : null,
           autoAttachAudio: !_isGif && _hasAudio && _keepAudio,
+          openAudioSheetOnStart: widget.openAudioSheetOnStart && (_isGif || !_hasAudio),
         ),
       );
       if (widget.returnResult && mounted && result != null) {

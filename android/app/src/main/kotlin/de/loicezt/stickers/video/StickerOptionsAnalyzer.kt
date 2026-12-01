@@ -100,6 +100,37 @@ object StickerOptionsAnalyzer {
         }
     }
 
+    private data class SampleCache(
+        val key: String,
+        val sampleBytes: Map<Int, Map<Int, Double>>
+    )
+
+    @Volatile
+    private var lastSampleCache: SampleCache? = null
+
+    private fun mediaCacheKey(file: File): String =
+        "${file.absolutePath}|${file.length()}|${file.lastModified()}"
+
+    private fun sampleAvg(sampleBytes: Map<Int, Map<Int, Double>>, side: Int, q: Int): Double {
+        val m = sampleBytes[side] ?: return 0.0
+        m[q]?.let { return it }
+        val qs = m.keys.sorted()
+        if (qs.isEmpty()) return 0.0
+        if (q <= qs.first()) return m[qs.first()] ?: 0.0
+        if (q >= qs.last()) return m[qs.last()] ?: 0.0
+        for (i in 0 until qs.size - 1) {
+            val q0 = qs[i]
+            val q1 = qs[i + 1]
+            if (q in q0..q1) {
+                val t = (q - q0).toDouble() / max(1, q1 - q0).toDouble()
+                val v0 = m[q0] ?: 0.0
+                val v1 = m[q1] ?: 0.0
+                return v0 + t * (v1 - v0)
+            }
+        }
+        return 0.0
+    }
+
     /**
      * Analyzes [mediaFile] (MP4 video or animated WebP) and returns the full Resolution × FPS
      * options matrix + auto-recommended (`★`) cell + elapsed milliseconds.
@@ -129,21 +160,23 @@ object StickerOptionsAnalyzer {
             val capDurSec = min(vDurSec, durSec)
             val captureFps = captureFpsFor(durSec)
 
-            // 1. Stream-capture lightweight 32x32 fingerprints + up to 24 full-res sample frames
+            // 1. Stream-capture lightweight 32x32 fingerprints + up to 24 distinct golden-ratio sample frames
             val fingerprints = ArrayList<ByteArray>()
-            val uniqueSamples = ArrayList<Bitmap>() // Capped via reservoir/uniform sampling after first pass
+            val uniqueSamples = ArrayList<Bitmap>()
             val maxSampleFrames = 24
 
-            // Estimate expected frame count so we pick ~24 golden-ratio spaced bitmaps in a single pass
             val estimatedSlots = max(1, (capDurSec * captureFps).roundToInt())
-            val sampleTargets = HashSet<Int>()
             val sampleCount = min(maxSampleFrames, estimatedSlots)
-            for (i in 0 until sampleCount) {
-                val frac = (i + ((i * 0.6180339887) % 1.0)) / sampleCount
-                sampleTargets.add(min(estimatedSlots - 1, floor(frac * estimatedSlots).toInt()))
-            }
-            sampleTargets.add(0)
+            val targetSlots = ArrayList<Int>(sampleCount).apply {
+                add(0)
+                for (i in 1 until sampleCount) {
+                    val frac = (i + ((i * 0.6180339887) % 1.0)) / sampleCount
+                    add(min(estimatedSlots - 1, floor(frac * estimatedSlots).toInt()))
+                }
+            }.distinct().sorted()
 
+            var nextTargetIdx = 0
+            var prevSampleFp: ByteArray? = null
             var slotIdx = 0
             streamClipFrames(
                 mediaFile = mediaFile,
@@ -156,8 +189,18 @@ object StickerOptionsAnalyzer {
                 onFrame = { bmp ->
                     val fp = computeFingerprint32(bmp)
                     fingerprints.add(fp)
-                    if (slotIdx in sampleTargets && uniqueSamples.size < maxSampleFrames) {
-                        uniqueSamples.add(bmp.copy(Bitmap.Config.ARGB_8888, false))
+                    val isDistinct = prevSampleFp == null || !fp.contentEquals(prevSampleFp)
+                    if (isDistinct) {
+                        prevSampleFp = fp
+                        if (uniqueSamples.size < maxSampleFrames &&
+                            (uniqueSamples.isEmpty() ||
+                                (nextTargetIdx < targetSlots.size && slotIdx >= targetSlots[nextTargetIdx]))
+                        ) {
+                            uniqueSamples.add(bmp.copy(Bitmap.Config.ARGB_8888, false))
+                            while (nextTargetIdx < targetSlots.size && targetSlots[nextTargetIdx] <= slotIdx) {
+                                nextTargetIdx++
+                            }
+                        }
                     }
                     slotIdx++
                 }
@@ -210,6 +253,7 @@ object StickerOptionsAnalyzer {
             }
 
             uniqueSamples.forEach { it.recycle() }
+            lastSampleCache = SampleCache(mediaCacheKey(mediaFile), sampleBytes)
 
             // 3. Build cells matrix (SIDES x FPS_LIST)
             val overhead = 32.0 // ANMF header + chunk overhead
@@ -263,9 +307,12 @@ object StickerOptionsAnalyzer {
             val auto = pick("ok", MAX_REC_FPS) ?: pick("baja", MAX_REC_FPS) ?: pick("ok") ?: pick("baja")
             val elapsedMs = System.currentTimeMillis() - t0
 
+            val q512 = sampleBytes[512]
             Log.i(
                 LOG_TAG,
-                "Analyzed ${mediaFile.name} (${"%.1f".format(durSec)}s) in ${elapsedMs}ms -> " +
+                "Analyzed ${mediaFile.name} (${"%.1f".format(durSec)}s) in ${elapsedMs}ms: " +
+                    "captured=${fingerprints.size}, samples=${uniqueSamples.size}, distinct=$distinctByFps, " +
+                    "avg512(q75=${q512?.get(75)?.roundToInt() ?: 0},q15=${q512?.get(15)?.roundToInt() ?: 0}) -> " +
                     "auto=${auto?.side}px @ ${auto?.fps}fps (${auto?.estado}, ~${(auto?.est ?: 0) / 1000}KB)"
             )
 
@@ -291,10 +338,10 @@ object StickerOptionsAnalyzer {
     }
 
     /**
-     * Encodes [mediaFile] (MP4 video or animated WebP) at the chosen ([side], [fps]),
-     * stepping quality down from `Q_BY_SIDE[side]` to `Q_MIN` until `<= maxBytes` (1 MB),
-     * deduplicating consecutive identical frames, applying `syncMs` to frame 0, and writing
-     * WhatsApp's `0x5741` EXIF chunk (including `sound-sha256` when audio is attached).
+     * Encodes [mediaFile] (MP4 video or animated WebP) at the chosen ([side], [fps]) in a
+     * streaming low-RAM pass, stepping quality down from `Q_BY_SIDE[side]` to `Q_MIN` (plus
+     * fallbacks 8, 2) until `<= maxBytes` (1 MB), deduplicating consecutive identical frames,
+     * applying `syncMs` to frame 0, and writing WhatsApp's `0x5741` EXIF chunk.
      */
     @Synchronized
     fun encodeWithOption(
@@ -329,37 +376,6 @@ object StickerOptionsAnalyzer {
             }
             val capDurSec = min(vDurSec, durSec)
 
-            // Decode once at exact safeSide and safeFps (memory-bounded: e.g. 256px * 256px * 4 = 256KB/frame)
-            data class RawFrame(val rgba: ByteArray, val fp: ByteArray)
-            val captured = ArrayList<RawFrame>()
-            streamClipFrames(
-                mediaFile = mediaFile,
-                isWebp = isWebp,
-                overlayBitmap = overlayBitmap,
-                renderSide = safeSide,
-                targetFps = safeFps,
-                maxDurationSec = capDurSec,
-                libWebP = libWebP,
-                onFrame = { bmp ->
-                    val fp = computeFingerprint32(bmp)
-                    val prev = captured.lastOrNull()
-                    if (prev != null && prev.fp.contentEquals(fp)) {
-                        // Reuse identical frame buffer reference to save RAM & encoding time!
-                        captured.add(prev)
-                    } else {
-                        val rgba = ByteArray(safeSide * safeSide * 4)
-                        bmp.copyPixelsToBuffer(ByteBuffer.wrap(rgba))
-                        captured.add(RawFrame(rgba, fp))
-                    }
-                }
-            )
-            if (captured.isEmpty()) {
-                throw IllegalStateException("No frames decoded for encoding")
-            }
-
-            val fitted = fitIndices(captured.size, capDurSec, durSec, safeFps, fitMode)
-            val plan = planTimeline(fitted.size, durSec, safeFps, safeFps)
-
             val exif = WebpExifHelper.buildWhatsAppExif(
                 packName = packName,
                 publisher = publisher,
@@ -379,33 +395,118 @@ object StickerOptionsAnalyzer {
             qList.add(8)
             qList.add(2)
 
+            data class EncodedSlot(val payload: ByteArray, val hasAlpha: Boolean, val fp: ByteArray)
+
+            val cache = lastSampleCache
+            val cachedSampleBytes = if (cache != null && cache.key == mediaCacheKey(mediaFile)) {
+                cache.sampleBytes
+            } else {
+                null
+            }
+
+            // Single reusable RGBA buffer keeps peak RAM under ~5 MB regardless of duration/FPS
+            val rgba = ByteArray(safeSide * safeSide * 4)
+            val rgbaWrap = ByteBuffer.wrap(rgba)
+            val totalExpectedSlots = max(1, (capDurSec * safeFps).roundToInt())
+
             var bestBytes: ByteArray? = null
             var bestQuality = qStart
             var bestFrames = 0
+            var lastFailedQ: Int? = null
+            var lastProjectedBytes: Int? = null
 
-            for (quality in qList) {
+            for (i in qList.indices) {
+                val quality = qList[i]
+                val isLastAttempt = (i == qList.lastIndex)
+
+                if (!isLastAttempt && lastFailedQ != null && lastProjectedBytes != null && cachedSampleBytes != null) {
+                    val curEst = sampleAvg(cachedSampleBytes, safeSide, quality)
+                    val prevEst = sampleAvg(cachedSampleBytes, safeSide, lastFailedQ!!)
+                    if (prevEst > 0.0 && curEst > 0.0) {
+                        val ratio = curEst / prevEst
+                        val predicted = (lastProjectedBytes!! * ratio).roundToInt()
+                        if (predicted > maxBytes * 0.98) {
+                            Log.i(LOG_TAG, "Skipping q=$quality (${safeSide}px @ ${safeFps}fps, predicted ~${predicted}B)")
+                            continue
+                        }
+                    }
+                }
+
                 val cfg = makeConfig(quality.toFloat())
-                val encodedCache = HashMap<RawFrame, Pair<ByteArray, Boolean>>()
+                val capturedSlots = ArrayList<EncodedSlot>()
+                var prevFp: ByteArray? = null
+                var prevSlot: EncodedSlot? = null
+                var runningBytes = 400
+                var aborted = false
+                val canEarlyAbort = !isLastAttempt && (fitMode == "independiente" || durSec <= capDurSec + 0.05)
+
+                streamClipFrames(
+                    mediaFile = mediaFile,
+                    isWebp = isWebp,
+                    overlayBitmap = overlayBitmap,
+                    renderSide = safeSide,
+                    targetFps = safeFps,
+                    maxDurationSec = capDurSec,
+                    libWebP = libWebP,
+                    shouldAbort = { aborted },
+                    onFrame = { bmp ->
+                        if (aborted) return@streamClipFrames
+                        val fp = computeFingerprint32(bmp)
+                        val last = prevSlot
+                        if (last != null && prevFp != null && fp.contentEquals(prevFp)) {
+                            capturedSlots.add(last)
+                        } else {
+                            rgbaWrap.clear()
+                            bmp.copyPixelsToBuffer(rgbaWrap)
+                            val still = libWebP.nativeEncodeStill(rgba, safeSide, safeSide, cfg)
+                                ?: throw IllegalStateException("WebP frame encode failed at q=$quality")
+                            val (payload, hasAlpha) = WebpExifHelper.extractImagePayload(still)
+                            val slot = EncodedSlot(payload, hasAlpha, fp)
+                            capturedSlots.add(slot)
+                            prevSlot = slot
+                            prevFp = fp
+                            runningBytes += payload.size + 32
+                            if (canEarlyAbort && runningBytes > maxBytes) {
+                                aborted = true
+                            }
+                        }
+                    }
+                )
+
+                if (aborted) {
+                    val frac = max(0.05, capturedSlots.size.toDouble() / totalExpectedSlots.toDouble())
+                    lastProjectedBytes = (runningBytes / frac).roundToInt()
+                    lastFailedQ = quality
+                    Log.i(
+                        LOG_TAG,
+                        "Aborted ${safeSide}px @ ${safeFps}fps q=$quality early at slot ${capturedSlots.size}/$totalExpectedSlots " +
+                            "(${runningBytes}B, projected ~${lastProjectedBytes}B)"
+                    )
+                    continue
+                }
+
+                if (capturedSlots.isEmpty()) {
+                    if (isLastAttempt) {
+                        throw IllegalStateException("No frames decoded for encoding")
+                    }
+                    continue
+                }
+
+                val fitted = fitIndices(capturedSlots.size, capDurSec, durSec, safeFps, fitMode)
+                val plan = planTimeline(fitted.size, durSec, safeFps, safeFps)
                 val outFrames = ArrayList<WebpExifHelper.EncodedFrame>()
-                var prevRaw: RawFrame? = null
+                var prevOutSlot: EncodedSlot? = null
 
                 for (slot in plan) {
-                    val rf = captured[fitted[slot.idx]]
+                    val cur = capturedSlots[fitted[slot.idx]]
                     val prevOut = outFrames.lastOrNull()
-                    if (prevOut != null && prevRaw != null && (rf === prevRaw || rf.fp.contentEquals(prevRaw.fp))) {
-                        prevOut.durationMs += slot.durationMs
-                        continue
-                    }
-                    val encPair = encodedCache.getOrPut(rf) {
-                        val still = libWebP.nativeEncodeStill(rf.rgba, safeSide, safeSide, cfg)
-                            ?: throw IllegalStateException("WebP frame encode failed at q=$quality")
-                        WebpExifHelper.extractImagePayload(still)
-                    }
-                    prevRaw = rf
-                    if (prevOut != null && prevOut.payload.contentEquals(encPair.first)) {
+                    if (prevOut != null && prevOutSlot != null &&
+                        (cur === prevOutSlot || cur.fp.contentEquals(prevOutSlot.fp) || cur.payload.contentEquals(prevOut.payload))
+                    ) {
                         prevOut.durationMs += slot.durationMs
                     } else {
-                        outFrames.add(WebpExifHelper.EncodedFrame(encPair.first, encPair.second, slot.durationMs))
+                        prevOutSlot = cur
+                        outFrames.add(WebpExifHelper.EncodedFrame(cur.payload, cur.hasAlpha, slot.durationMs))
                     }
                 }
 
@@ -420,6 +521,9 @@ object StickerOptionsAnalyzer {
                 bestFrames = outFrames.size
                 Log.i(LOG_TAG, "Encoded ${safeSide}px @ ${safeFps}fps q=$quality -> ${webpBytes.size} bytes (${outFrames.size} frames)")
                 if (webpBytes.size <= maxBytes) break
+
+                lastFailedQ = quality
+                lastProjectedBytes = webpBytes.size
             }
 
             val finalBytes = bestBytes ?: throw IllegalStateException("WebP encoding produced no output")
@@ -491,13 +595,31 @@ object StickerOptionsAnalyzer {
         targetFps: Int,
         maxDurationSec: Double,
         libWebP: LibWebP,
+        shouldAbort: () -> Boolean = { false },
         onFrame: (Bitmap) -> Unit
     ) {
         if (isWebp) {
-            streamAnimatedWebpFrames(mediaFile, overlayBitmap, renderSide, targetFps, maxDurationSec, libWebP, onFrame)
+            streamAnimatedWebpFrames(
+                file = mediaFile,
+                overlayBitmap = overlayBitmap,
+                renderSide = renderSide,
+                targetFps = targetFps,
+                maxDurationSec = maxDurationSec,
+                libWebP = libWebP,
+                shouldAbort = shouldAbort,
+                onFrame = onFrame
+            )
             return
         }
-        streamVideoFrames(mediaFile, overlayBitmap, renderSide, targetFps, maxDurationSec, onFrame)
+        streamVideoFrames(
+            videoFile = mediaFile,
+            overlayBitmap = overlayBitmap,
+            renderSide = renderSide,
+            targetFps = targetFps,
+            maxDurationSec = maxDurationSec,
+            shouldAbort = shouldAbort,
+            onFrame = onFrame
+        )
     }
 
     private fun streamAnimatedWebpFrames(
@@ -507,6 +629,7 @@ object StickerOptionsAnalyzer {
         targetFps: Int,
         maxDurationSec: Double,
         libWebP: LibWebP,
+        shouldAbort: () -> Boolean = { false },
         onFrame: (Bitmap) -> Unit
     ) {
         val bytes = file.readBytes()
@@ -526,13 +649,13 @@ object StickerOptionsAnalyzer {
             val stepMs = max(1, (1000.0 / targetFps).roundToInt())
             var nextTargetMs = 0
             try {
-                while (true) {
+                while (!shouldAbort()) {
                     buf.clear()
                     val endMs = libWebP.nativeAnimDecoderNext(handle, buf)
                     if (endMs < 0) break
                     buf.rewind()
                     srcBmp.copyPixelsFromBuffer(buf)
-                    while (nextTargetMs < endMs && nextTargetMs <= maxMs) {
+                    while (!shouldAbort() && nextTargetMs < endMs && nextTargetMs <= maxMs) {
                         outBmp.eraseColor(0)
                         canvas.drawBitmap(srcBmp, null, dstRect, paint)
                         if (overlayBitmap != null) {
@@ -558,6 +681,7 @@ object StickerOptionsAnalyzer {
         renderSide: Int,
         targetFps: Int,
         maxDurationSec: Double,
+        shouldAbort: () -> Boolean = { false },
         onFrame: (Bitmap) -> Unit
     ) {
         val extractor = MediaExtractor()
@@ -587,11 +711,12 @@ object StickerOptionsAnalyzer {
             var inputDone = false
             var outputDone = false
             var firstPtsUs = -1L
-            var lastEmittedPtsUs = -1L
-            val frameIntervalUs = 1_000_000L / max(1, targetFps)
+            var slotIdx = 0
+            val frameIntervalUs = 1_000_000.0 / max(1, targetFps)
+            val maxSlots = max(1, (maxDurationSec * targetFps).roundToInt())
             val maxPtsUs = (maxDurationSec * 1_000_000.0).toLong()
 
-            while (!outputDone) {
+            while (!outputDone && !shouldAbort()) {
                 if (!inputDone) {
                     val inIdx = decoder.dequeueInputBuffer(10_000L)
                     if (inIdx >= 0) {
@@ -612,27 +737,35 @@ object StickerOptionsAnalyzer {
                         outputDone = true
                     }
                     var render = info.size > 0
+                    var relUs = 0L
                     if (render) {
                         if (firstPtsUs < 0L) firstPtsUs = info.presentationTimeUs
-                        val relUs = info.presentationTimeUs - firstPtsUs
-                        if (relUs > maxPtsUs + frameIntervalUs) {
+                        relUs = info.presentationTimeUs - firstPtsUs
+                        if (slotIdx >= maxSlots || relUs > maxPtsUs + frameIntervalUs.toLong()) {
                             render = false
                             outputDone = true
-                        } else if (lastEmittedPtsUs != -1L && relUs - lastEmittedPtsUs < frameIntervalUs - 2000L) {
+                        } else if (slotIdx > 0 && relUs < (slotIdx * frameIntervalUs).toLong() - 2000L) {
                             render = false
-                        } else {
-                            lastEmittedPtsUs = relUs
                         }
                     }
                     decoder.releaseOutputBuffer(outIdx, render)
-                    if (render) {
+                    if (render && !shouldAbort()) {
                         try {
                             glProcessor.awaitNewFrame()
                             glProcessor.drawFrame(blankOverlay)
+                            readback.clear()
                             glProcessor.readPixels(readback)
                             readback.rewind()
                             outBmp.copyPixelsFromBuffer(readback)
                             onFrame(outBmp)
+                            slotIdx++
+                            while (!shouldAbort() &&
+                                slotIdx < maxSlots &&
+                                relUs >= (slotIdx * frameIntervalUs).toLong() + (frameIntervalUs / 2.0).toLong()
+                            ) {
+                                onFrame(outBmp)
+                                slotIdx++
+                            }
                         } catch (e: Exception) {
                             Log.w(LOG_TAG, "Frame capture skipped: ${e.message}")
                         }

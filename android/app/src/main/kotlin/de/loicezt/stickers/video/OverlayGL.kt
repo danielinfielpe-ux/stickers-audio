@@ -11,6 +11,8 @@ import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.GLUtils
 import android.opengl.Matrix
+import android.os.Handler
+import android.os.HandlerThread
 import android.view.Surface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -41,6 +43,7 @@ class OverlayGL : SurfaceTexture.OnFrameAvailableListener {
     private lateinit var decoderSurfaceTexture: SurfaceTexture
     lateinit var decoderInputSurface: Surface
         private set
+    private var callbackThread: HandlerThread? = null
 
     private val frameSemaphore = Semaphore(0)
 
@@ -95,8 +98,10 @@ class OverlayGL : SurfaceTexture.OnFrameAvailableListener {
         overlayTextureHandle = create2DTexture()
         setupFBO()
 
+        val cbThread = HandlerThread("OverlayGLCallback").apply { start() }
+        callbackThread = cbThread
         decoderSurfaceTexture = SurfaceTexture(videoTextureHandle)
-        decoderSurfaceTexture.setOnFrameAvailableListener(this)
+        decoderSurfaceTexture.setOnFrameAvailableListener(this, Handler(cbThread.looper))
         decoderInputSurface = Surface(decoderSurfaceTexture)
     }
 
@@ -142,6 +147,7 @@ class OverlayGL : SurfaceTexture.OnFrameAvailableListener {
     }
 
     fun readPixels(buffer: ByteBuffer) {
+        buffer.clear()
         buffer.order(ByteOrder.nativeOrder())
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fboHandle)
         GLES20.glReadPixels(0, 0, outputWidth, outputHeight, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buffer)
@@ -156,11 +162,13 @@ class OverlayGL : SurfaceTexture.OnFrameAvailableListener {
         if (this::decoderSurfaceTexture.isInitialized) {
             decoderSurfaceTexture.release()
         }
+        callbackThread?.quitSafely()
+        callbackThread = null
         if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
+            EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
             EGL14.eglDestroySurface(eglDisplay, eglSurface)
             EGL14.eglDestroyContext(eglDisplay, eglContext)
             EGL14.eglReleaseThread()
-            EGL14.eglTerminate(eglDisplay)
         }
         eglDisplay = EGL14.EGL_NO_DISPLAY
         eglContext = EGL14.EGL_NO_CONTEXT

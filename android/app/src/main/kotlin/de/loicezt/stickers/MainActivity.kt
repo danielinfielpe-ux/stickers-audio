@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Build
+import android.util.Log
 import androidx.annotation.NonNull
 import androidx.annotation.RequiresApi
 import de.loicezt.stickers.audio.AudioEngine
@@ -238,8 +239,9 @@ class MainActivity : FlutterActivity() {
                                 ).toMap()
                             }
                             result.success(encoded)
-                        } catch (e: Exception) {
-                            result.error("EXTRACT_AUDIO_FAILED", e.message, null)
+                        } catch (e: Throwable) {
+                            Log.e("MainActivity", "extractAudio failed", e)
+                            result.error("EXTRACT_AUDIO_FAILED", e.message ?: e.javaClass.simpleName, null)
                         }
                     }
                 }
@@ -263,8 +265,9 @@ class MainActivity : FlutterActivity() {
                                 )
                             }
                             result.success(analysis)
-                        } catch (e: Exception) {
-                            result.error("ANALYZE_OPTIONS_FAILED", e.message, null)
+                        } catch (e: Throwable) {
+                            Log.e("MainActivity", "analyzeStickerOptions failed", e)
+                            result.error("ANALYZE_OPTIONS_FAILED", e.message ?: e.javaClass.simpleName, null)
                         }
                     }
                 }
@@ -305,8 +308,9 @@ class MainActivity : FlutterActivity() {
                                 )
                             }
                             result.success(res)
-                        } catch (e: Exception) {
-                            result.error("ENCODE_OPTION_FAILED", e.message, null)
+                        } catch (e: Throwable) {
+                            Log.e("MainActivity", "encodeWithOption failed", e)
+                            result.error("ENCODE_OPTION_FAILED", e.message ?: e.javaClass.simpleName, null)
                         }
                     }
                 }
@@ -340,8 +344,9 @@ class MainActivity : FlutterActivity() {
                                 File(outputPath).writeBytes(tagged)
                             }
                             result.success(outputPath)
-                        } catch (e: Exception) {
-                            result.error("RETAG_WEBP_FAILED", e.message, null)
+                        } catch (e: Throwable) {
+                            Log.e("MainActivity", "retagStickerWebp failed", e)
+                            result.error("RETAG_WEBP_FAILED", e.message ?: e.javaClass.simpleName, null)
                         }
                     }
                 }

@@ -1,6 +1,7 @@
 package de.loicezt.stickers.whatsapp
 
 import android.content.Context
+import de.loicezt.stickers.audio.AudioEngine
 import de.loicezt.stickers.video.LibWebP
 import de.loicezt.stickers.video.WebpExifHelper
 import org.json.JSONArray
@@ -123,43 +124,45 @@ object WaNativeClient {
         if (!stickerFile.exists() || !audioFile.exists()) {
             return mapOf("ok" to false, "error" to "Falta el archivo del sticker o del audio.")
         }
-        val audioBytes = audioFile.readBytes()
-        if (audioBytes.size > 1_000_000) {
-            return mapOf("ok" to false, "error" to "El audio supera 1 MB (${audioBytes.size / 1000} KB).")
-        }
-        val soundSha = WebpExifHelper.sha256Base64(audioBytes)
-        val exif = WebpExifHelper.buildWhatsAppExif(
-            packName = packName,
-            publisher = publisher,
-            emojis = emojis.ifEmpty { listOf("🔊") },
-            soundSha256 = soundSha
-        )
-        val taggedWebp = WebpExifHelper.retagWebp(
-            webpBytes = stickerFile.readBytes(),
-            exif = exif,
-            forceAnimatedForSound = true,
-            durationMs = audioDurationMs.coerceAtLeast(1000)
-        )
-        if (taggedWebp.size > 1_000_000) {
-            return mapOf("ok" to false, "error" to "El sticker WebP supera 1 MB (${taggedWebp.size / 1000} KB).")
-        }
-
-        val dims = LibWebP().nativeGetInfo(taggedWebp)
-        val side = dims?.getOrNull(0) ?: 512
-        val seconds = max(1, (audioDurationMs / 1000.0).roundToInt())
-        val wfJson = if (waveform != null && waveform.isNotEmpty()) {
-            JSONArray(waveform).toString()
-        } else {
-            ""
-        }
-
+        val tempAudioBase = File(appCtx.cacheDir, "wa_aud_${UUID.randomUUID()}")
+        val readyAudioFile = AudioEngine.ensureCleanWhatsAppAudio(audioFile, tempAudioBase)
         val tmpFile = File(appCtx.cacheDir, "wa_snd_${UUID.randomUUID()}.webp")
         try {
+            val audioBytes = readyAudioFile.readBytes()
+            if (audioBytes.size > 1_000_000) {
+                return mapOf("ok" to false, "error" to "El audio supera 1 MB (${audioBytes.size / 1000} KB).")
+            }
+            val soundSha = WebpExifHelper.sha256Base64(audioBytes)
+            val exif = WebpExifHelper.buildWhatsAppExif(
+                packName = packName,
+                publisher = publisher,
+                emojis = emojis.ifEmpty { listOf("🔊") },
+                soundSha256 = soundSha
+            )
+            val taggedWebp = WebpExifHelper.retagWebp(
+                webpBytes = stickerFile.readBytes(),
+                exif = exif,
+                forceAnimatedForSound = true,
+                durationMs = audioDurationMs.coerceAtLeast(1000)
+            )
+            if (taggedWebp.size > 1_000_000) {
+                return mapOf("ok" to false, "error" to "El sticker WebP supera 1 MB (${taggedWebp.size / 1000} KB).")
+            }
+
+            val dims = LibWebP().nativeGetInfo(taggedWebp)
+            val side = dims?.getOrNull(0) ?: 512
+            val seconds = max(1, (audioDurationMs / 1000.0).roundToInt())
+            val wfJson = if (waveform != null && waveform.isNotEmpty()) {
+                JSONArray(waveform).toString()
+            } else {
+                ""
+            }
+
             tmpFile.writeBytes(taggedWebp)
             return parseJsonMap(
                 nativeSendSoundSticker(
                     webpPath = tmpFile.absolutePath,
-                    oggPath = audioFile.absolutePath,
+                    oggPath = readyAudioFile.absolutePath,
                     seconds = seconds,
                     side = side,
                     waveformJson = wfJson,
@@ -170,6 +173,12 @@ object WaNativeClient {
             try {
                 if (tmpFile.exists()) tmpFile.delete()
             } catch (_: Exception) {
+            }
+            if (readyAudioFile.absolutePath != audioFile.absolutePath) {
+                try {
+                    if (readyAudioFile.exists()) readyAudioFile.delete()
+                } catch (_: Exception) {
+                }
             }
         }
     }

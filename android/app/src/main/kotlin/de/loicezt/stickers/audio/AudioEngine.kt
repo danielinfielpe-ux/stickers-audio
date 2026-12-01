@@ -371,6 +371,36 @@ object AudioEngine {
         )
     }
 
+    /**
+     * Ensures [sourceAudioFile] uses our clean RFC 7845 Ogg/Opus framing (and <= 1 MB).
+     * Legacy clips encoded earlier with Android `MediaMuxer(MUXER_OUTPUT_OGG)` are
+     * automatically re-encoded into a fresh valid `.ogg` (or `.m4a` fallback).
+     */
+    fun ensureCleanWhatsAppAudio(sourceAudioFile: File, outputBaseNoExt: File): File {
+        if (sourceAudioFile.exists() && sourceAudioFile.length() in 96L..1_000_000L) {
+            val headLen = min(sourceAudioFile.length().toInt(), 512)
+            val headBytes = ByteArray(headLen)
+            sourceAudioFile.inputStream().use { it.read(headBytes) }
+            if (OggOpusWriter.isCleanStickersAppOgg(headBytes)) {
+                return sourceAudioFile
+            }
+        }
+        val probe = probeAudio(sourceAudioFile)
+        val durMs = if (probe.hasAudio && probe.durationMs > 0L) {
+            probe.durationMs.coerceIn(MIN_AUDIO_MS, MAX_AUDIO_MS)
+        } else {
+            3000L
+        }
+        val reencoded = extractAndEncodeAudio(
+            inputFile = sourceAudioFile,
+            outputBaseNoExt = outputBaseNoExt,
+            startMs = 0L,
+            endMs = durMs,
+            stereo = probe.channels >= 2
+        )
+        return File(reencoded.outputPath)
+    }
+
     private fun decodeToExactInterleavedPcm(
         file: File,
         startMs: Long,
@@ -468,23 +498,163 @@ object AudioEngine {
         channels: Int = 1,
         bitrateBps: Int
     ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            throw UnsupportedOperationException("MUXER_OUTPUT_OGG requires API 29+")
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
+            throw UnsupportedOperationException("Opus MediaCodec requires API 21+")
         }
+        outputFile.parentFile?.mkdirs()
+        if (outputFile.exists()) outputFile.delete()
+
         val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, sampleRate, channels).apply {
             setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384 * channels)
         }
-        encodePcmWithCodec(
-            pcm = pcm,
-            sampleRate = sampleRate,
+
+        val frameSamples = 960 // Exact 20 ms Opus frame at 48 kHz
+        val packets = ArrayList<ByteArray>()
+        var preSkip = 312
+        val totalFrames = pcm.size / channels
+        var encoder: MediaCodec? = null
+
+        try {
+            encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
+            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            encoder.start()
+
+            val bufferInfo = MediaCodec.BufferInfo()
+            var frameOffset = 0
+            var inputDone = false
+            var outputDone = false
+            val pcmBytes = ByteArray(frameSamples * channels * 2)
+
+            while (!outputDone) {
+                if (!inputDone) {
+                    val inIdx = encoder.dequeueInputBuffer(10_000L)
+                    if (inIdx >= 0) {
+                        val inBuf = encoder.getInputBuffer(inIdx)!!
+                        inBuf.clear()
+                        if (frameOffset >= totalFrames) {
+                            val eosPtsUs = (frameOffset.toLong() * 1_000_000L) / sampleRate
+                            encoder.queueInputBuffer(inIdx, 0, 0, eosPtsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputDone = true
+                        } else {
+                            val availFrames = totalFrames - frameOffset
+                            val copyFrames = min(frameSamples, availFrames)
+                            val copySamples = copyFrames * channels
+                            val totalChunkSamples = frameSamples * channels
+                            val baseIdx = frameOffset * channels
+                            for (i in 0 until copySamples) {
+                                val s = pcm[baseIdx + i].toInt()
+                                pcmBytes[i * 2] = (s and 0xFF).toByte()
+                                pcmBytes[i * 2 + 1] = ((s shr 8) and 0xFF).toByte()
+                            }
+                            for (i in copySamples until totalChunkSamples) {
+                                pcmBytes[i * 2] = 0
+                                pcmBytes[i * 2 + 1] = 0
+                            }
+                            val byteLen = min(totalChunkSamples * 2, inBuf.capacity())
+                            val ptsUs = (frameOffset.toLong() * 1_000_000L) / sampleRate
+                            inBuf.put(pcmBytes, 0, byteLen)
+                            encoder.queueInputBuffer(inIdx, 0, byteLen, ptsUs, 0)
+                            frameOffset += copyFrames
+                        }
+                    }
+                }
+
+                val outIdx = encoder.dequeueOutputBuffer(bufferInfo, 10_000L)
+                when {
+                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        extractOpusPreSkip(encoder.outputFormat, sampleRate)?.let { preSkip = it }
+                    }
+                    outIdx >= 0 -> {
+                        val outBuf = encoder.getOutputBuffer(outIdx)!!
+                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
+                            if (bufferInfo.size >= 12) {
+                                val cfg = ByteArray(bufferInfo.size)
+                                outBuf.position(bufferInfo.offset)
+                                outBuf.get(cfg)
+                                parseOpusHeadPreSkip(cfg)?.let { preSkip = it }
+                            }
+                        } else if (bufferInfo.size > 0) {
+                            val pkt = ByteArray(bufferInfo.size)
+                            outBuf.position(bufferInfo.offset)
+                            outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                            outBuf.get(pkt)
+                            packets.add(pkt)
+                        }
+                        encoder.releaseOutputBuffer(outIdx, false)
+                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                            outputDone = true
+                        }
+                    }
+                }
+            }
+        } finally {
+            try {
+                encoder?.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                encoder?.release()
+            } catch (_: Exception) {
+            }
+        }
+
+        if (packets.isEmpty()) {
+            throw IllegalStateException("Opus encoder produced no audio packets")
+        }
+
+        val oggBytes = OggOpusWriter.buildOggOpus(
+            packets = packets,
+            preSkip = preSkip,
+            totalSamples = totalFrames,
             channels = channels,
-            mimeType = MediaFormat.MIMETYPE_AUDIO_OPUS,
-            format = format,
-            outputFile = outputFile,
-            muxerOutputFormat = MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG,
-            frameSamples = 960 // 20ms at 48 kHz per channel
+            sampleRate = sampleRate
         )
+        outputFile.writeBytes(oggBytes)
+        validateAudioFile(outputFile)
+    }
+
+    private fun parseOpusHeadPreSkip(bytes: ByteArray): Int? {
+        if (bytes.size < 12) return null
+        if (String(bytes, 0, 8, Charsets.US_ASCII) != "OpusHead") return null
+        return ByteBuffer.wrap(bytes, 10, 2).order(ByteOrder.LITTLE_ENDIAN).short.toInt() and 0xFFFF
+    }
+
+    private fun extractOpusPreSkip(fmt: MediaFormat, sampleRate: Int): Int? {
+        if (fmt.containsKey("csd-0")) {
+            val dup = fmt.getByteBuffer("csd-0")?.duplicate()
+            if (dup != null && dup.remaining() >= 12) {
+                val arr = ByteArray(dup.remaining())
+                dup.get(arr)
+                parseOpusHeadPreSkip(arr)?.let { if (it > 0) return it }
+            }
+        }
+        if (fmt.containsKey("csd-1")) {
+            val dup = fmt.getByteBuffer("csd-1")?.duplicate()
+            if (dup != null && dup.remaining() >= 8) {
+                val preSkipNs = dup.order(ByteOrder.nativeOrder()).long
+                if (preSkipNs > 0L) {
+                    return ((preSkipNs * sampleRate) / 1_000_000_000L).toInt().coerceIn(0, 65535)
+                }
+            }
+        }
+        return null
+    }
+
+    private fun validateAudioFile(file: File) {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(file.absolutePath)
+            val track = findAudioTrack(extractor)
+            if (track < 0) {
+                throw IllegalStateException("Encoded audio has no valid audio track")
+            }
+        } finally {
+            try {
+                extractor.release()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     fun encodePcmToAacM4a(

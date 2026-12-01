@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.util.Log
 import java.io.File
 import java.nio.ByteBuffer
@@ -575,13 +576,29 @@ object StickerOptionsAnalyzer {
                 if (fmt.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true &&
                     fmt.containsKey(MediaFormat.KEY_DURATION)
                 ) {
-                    return max(0.1, fmt.getLong(MediaFormat.KEY_DURATION) / 1_000_000.0)
+                    val durUs = fmt.getLong(MediaFormat.KEY_DURATION)
+                    if (durUs > 0L) {
+                        return max(0.1, durUs / 1_000_000.0)
+                    }
                 }
             }
-            return 1.0
+        } catch (_: Exception) {
         } finally {
             try {
                 extractor.release()
+            } catch (_: Exception) {
+            }
+        }
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val ms = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 1000L
+            max(0.1, ms / 1000.0)
+        } catch (_: Exception) {
+            1.0
+        } finally {
+            try {
+                retriever.release()
             } catch (_: Exception) {
             }
         }
@@ -740,7 +757,7 @@ object StickerOptionsAnalyzer {
                     var relUs = 0L
                     if (render) {
                         if (firstPtsUs < 0L) firstPtsUs = info.presentationTimeUs
-                        relUs = info.presentationTimeUs - firstPtsUs
+                        relUs = max(0L, info.presentationTimeUs - firstPtsUs)
                         if (slotIdx >= maxSlots || relUs > maxPtsUs + frameIntervalUs.toLong()) {
                             render = false
                             outputDone = true
@@ -797,17 +814,9 @@ object StickerOptionsAnalyzer {
 
     private fun computeFingerprint32(bmp: Bitmap): ByteArray {
         val small = Bitmap.createScaledBitmap(bmp, 32, 32, true)
-        val pixels = IntArray(32 * 32)
-        small.getPixels(pixels, 0, 32, 0, 0, 32, 32)
+        val out = ByteArray(32 * 32 * 4)
+        small.copyPixelsToBuffer(ByteBuffer.wrap(out))
         small.recycle()
-        val out = ByteArray(32 * 32 * 3)
-        for (i in pixels.indices) {
-            val c = pixels[i]
-            // Quantize slightly (>> 2) so minor encoder/decoder noise still deduplicates cleanly
-            out[i * 3] = (((c shr 16) and 0xFF) and 0xFC).toByte()
-            out[i * 3 + 1] = (((c shr 8) and 0xFF) and 0xFC).toByte()
-            out[i * 3 + 2] = ((c and 0xFF) and 0xFC).toByte()
-        }
         return out
     }
 

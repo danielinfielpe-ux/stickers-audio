@@ -10,6 +10,18 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+func TestDetectAudioMime(t *testing.T) {
+	if got := detectAudioMime([]byte("OggS\x00\x02rest")); got != "audio/ogg; codecs=opus" {
+		t.Fatalf("expected Ogg Opus mime, got %q", got)
+	}
+	if got := detectAudioMime([]byte{0, 0, 0, 24, 'f', 't', 'y', 'p', 'M', '4', 'A', ' '}); got != "audio/mp4" {
+		t.Fatalf("expected M4A mp4 mime, got %q", got)
+	}
+	if got := detectAudioMime([]byte{1, 2, 3}); got != "audio/ogg; codecs=opus" {
+		t.Fatalf("expected default Ogg Opus mime, got %q", got)
+	}
+}
+
 func TestBuildSoundStickerMessageProtobuf(t *testing.T) {
 	stickerUp := whatsmeow.UploadResponse{
 		URL:           "https://mmg.whatsapp.net/sticker.enc",
@@ -27,21 +39,26 @@ func TestBuildSoundStickerMessageProtobuf(t *testing.T) {
 		FileEncSHA256: make([]byte, 32),
 		FileLength:    6789,
 	}
-	waveform := make([]byte, 64)
-	waveform[0] = 42
 
-	msg := buildSoundStickerMessage(stickerUp, audioUp, 11, 512, waveform)
+	msg := buildSoundStickerMessage(stickerUp, audioUp, 11, 512, "audio/ogg; codecs=opus")
 
 	// 1. Verify events.UnwrapMessage resolves AudioStickerMessage -> StickerMessage
 	unwrapped := events.UnwrapMessage(msg)
 	if unwrapped.GetStickerMessage() == nil {
 		t.Fatalf("expected unwrapped message to carry StickerMessage")
 	}
-	if unwrapped.GetStickerMessage().GetAudioMessage() == nil {
+	audio := unwrapped.GetStickerMessage().GetAudioMessage()
+	if audio == nil {
 		t.Fatalf("expected StickerMessage to embed AudioMessage")
 	}
-	if unwrapped.GetStickerMessage().GetAudioMessage().GetSeconds() != 11 {
-		t.Fatalf("expected audio seconds=11, got %d", unwrapped.GetStickerMessage().GetAudioMessage().GetSeconds())
+	if audio.GetSeconds() != 11 {
+		t.Fatalf("expected audio seconds=11, got %d", audio.GetSeconds())
+	}
+	if audio.GetMimetype() != "audio/ogg; codecs=opus" {
+		t.Fatalf("expected mimetype audio/ogg; codecs=opus, got %q", audio.GetMimetype())
+	}
+	if audio.PTT != nil {
+		t.Fatalf("expected PTT to be nil (omitted)")
 	}
 
 	// 2. Marshal and inspect raw protobuf tags: Message field 134 -> Message field 26 -> StickerMessage field 26 (AudioMessage)

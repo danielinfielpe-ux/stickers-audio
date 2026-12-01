@@ -423,9 +423,10 @@ func WaSendSoundSticker(
 	if int(side) >= 64 {
 		sidePx = uint32(side)
 	}
-	waveform := parseWaveform(C.GoString(waveformJson))
+	_ = C.GoString(waveformJson)
+	audioMime := detectAudioMime(oggBytes)
 
-	msg := buildSoundStickerMessage(stickerUp, audioUp, sec, sidePx, waveform)
+	msg := buildSoundStickerMessage(stickerUp, audioUp, sec, sidePx, audioMime)
 	target := resolveTargetJID(cli, C.GoString(targetPhone))
 	resp, err := cli.SendMessage(ctx, target, msg)
 	if err != nil {

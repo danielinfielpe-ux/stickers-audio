@@ -10,6 +10,7 @@ import 'package:stickers/src/data/load_store.dart';
 import 'package:stickers/src/data/sticker.dart';
 import 'package:stickers/src/data/sticker_pack.dart';
 import 'package:stickers/src/dialogs/export_sticker_dialog.dart';
+import 'package:stickers/src/dialogs/whatsapp_sound_pack_sheet.dart';
 import 'package:stickers/src/pages/crop_page.dart';
 import 'package:stickers/src/util.dart';
 
@@ -247,21 +248,19 @@ class _EditStickerDialogState extends State<EditStickerDialog> {
     final audioPath = sticker.audioSource;
     if (audioPath == null || !File(audioPath).existsSync()) return;
     await AudioService.stop();
-    try {
-      await AudioService.openWhatsAppWebSender(
-        stickerPath: sticker.source,
-        audioPath: audioPath,
-        audioDurationMs: sticker.audioDurationMs ?? 3000,
-        packName: widget.pack.title,
-        publisher: widget.pack.author,
-        emojis: sticker.emojis.isNotEmpty ? sticker.emojis : const ['🔊'],
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString())),
-      );
-    }
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => WhatsAppSoundPackSheet(
+        pack: widget.pack,
+        singleSticker: sticker,
+      ),
+    );
   }
 
   Future<void> _exportSticker() async {

@@ -17,6 +17,7 @@ import 'package:stickers/src/dialogs/edit_sticker_dialog.dart';
 import 'package:stickers/src/dialogs/error_dialog.dart';
 import 'package:stickers/src/dialogs/export_pack_dialog.dart';
 import 'package:stickers/src/dialogs/export_sticker_dialog.dart';
+import 'package:stickers/src/dialogs/whatsapp_sound_pack_sheet.dart';
 import 'package:stickers/src/globals.dart';
 import 'package:stickers/src/pages/crop_page.dart';
 import 'package:stickers/src/pages/default_page.dart';
@@ -59,11 +60,28 @@ class StickerPackPageState extends State<StickerPackPage> {
     });
   }
 
+  bool get _hasSoundStickers =>
+      widget.pack.stickers.any((s) => s.hasAudio && File(s.audioSource!).existsSync());
+
   Future<void> _sendToWhatsapp() async {
     if (_sendingToWhatsapp) return;
     setState(() => _sendingToWhatsapp = true);
     try {
-      await sendToWhatsappWithErrorHandling(widget.pack, context);
+      if (_hasSoundStickers) {
+        await AudioService.stop();
+        if (!mounted) return;
+        await showModalBottomSheet<void>(
+          context: context,
+          isScrollControlled: true,
+          showDragHandle: true,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          ),
+          builder: (_) => WhatsAppSoundPackSheet(pack: widget.pack),
+        );
+      } else {
+        await sendToWhatsappWithErrorHandling(widget.pack, context);
+      }
     } finally {
       if (mounted) {
         setState(() => _sendingToWhatsapp = false);
@@ -531,7 +549,7 @@ class StickerPackPageState extends State<StickerPackPage> {
                       : Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            if (widget.pack.stickers.length < 3)
+                            if (widget.pack.stickers.length < 3 && !_hasSoundStickers)
                               Opacity(
                                 opacity: .7,
                                 child: Text(
@@ -560,7 +578,8 @@ class StickerPackPageState extends State<StickerPackPage> {
                                 Expanded(
                                   flex: 2,
                                   child: FilledButton(
-                                    onPressed: (widget.pack.stickers.length < 3 || _sendingToWhatsapp)
+                                    onPressed: ((widget.pack.stickers.length < 3 && !_hasSoundStickers) ||
+                                            _sendingToWhatsapp)
                                         ? null
                                         : _sendToWhatsapp,
                                     child: _sendingToWhatsapp

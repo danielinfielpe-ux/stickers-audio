@@ -131,6 +131,38 @@ class AudioPlaybackState {
   }
 }
 
+class WaNativeStatus {
+  final String state;
+  final bool loggedIn;
+  final bool connected;
+  final String? jid;
+  final String? phone;
+  final String? pairingCode;
+  final String? lastError;
+
+  const WaNativeStatus({
+    this.state = 'disconnected',
+    this.loggedIn = false,
+    this.connected = false,
+    this.jid,
+    this.phone,
+    this.pairingCode,
+    this.lastError,
+  });
+
+  factory WaNativeStatus.fromMap(Map<dynamic, dynamic> map) {
+    return WaNativeStatus(
+      state: (map['state'] as String?) ?? 'disconnected',
+      loggedIn: (map['loggedIn'] as bool?) ?? false,
+      connected: (map['connected'] as bool?) ?? false,
+      jid: map['jid'] as String?,
+      phone: map['phone'] as String?,
+      pairingCode: map['pairingCode'] as String?,
+      lastError: map['lastError'] as String?,
+    );
+  }
+}
+
 /// Bridge to the native Android AudioEngine, StickerOptionsAnalyzer, SoundStickerMp4Exporter,
 /// NativeAudioPlayer, and integrated WhatsAppWebSenderActivity.
 class AudioService {
@@ -286,6 +318,80 @@ class AudioService {
       'publisher': publisher,
       'emojis': emojis,
     });
+  }
+
+  static Future<WaNativeStatus> waNativeStatus() async {
+    final map = await _methodChannel.invokeMethod<Map<dynamic, dynamic>>('waNativeStatus');
+    if (map == null) return const WaNativeStatus();
+    return WaNativeStatus.fromMap(map);
+  }
+
+  static Future<String> waNativePairPhone(String phone) async {
+    final map = await _methodChannel.invokeMethod<Map<dynamic, dynamic>>('waNativePairPhone', {
+      'phone': phone,
+    });
+    if (map == null) throw Exception('Empty pairing response');
+    if (map['ok'] != true) {
+      throw Exception((map['error'] as String?) ?? 'Pairing failed');
+    }
+    return (map['code'] as String?) ?? '';
+  }
+
+  static Future<Map<dynamic, dynamic>> waNativeSendSoundSticker({
+    required String stickerPath,
+    required String audioPath,
+    required int audioDurationMs,
+    List<int>? waveform,
+    String packName = '',
+    String publisher = '',
+    List<String> emojis = const ['🔊'],
+    String targetPhone = '',
+  }) async {
+    final map = await _methodChannel.invokeMethod<Map<dynamic, dynamic>>('waNativeSendSoundSticker', {
+      'stickerPath': stickerPath,
+      'audioPath': audioPath,
+      'audioDurationMs': audioDurationMs,
+      'waveform': waveform,
+      'packName': packName,
+      'publisher': publisher,
+      'emojis': emojis,
+      'targetPhone': targetPhone,
+    });
+    if (map == null) throw Exception('Empty send response');
+    if (map['ok'] != true) {
+      throw Exception((map['error'] as String?) ?? 'Send failed');
+    }
+    return map;
+  }
+
+  static Future<Map<dynamic, dynamic>> waNativeSendPlainSticker({
+    required String stickerPath,
+    String packName = '',
+    String publisher = '',
+    List<String> emojis = const ['😀'],
+    String targetPhone = '',
+  }) async {
+    final map = await _methodChannel.invokeMethod<Map<dynamic, dynamic>>('waNativeSendPlainSticker', {
+      'stickerPath': stickerPath,
+      'packName': packName,
+      'publisher': publisher,
+      'emojis': emojis,
+      'targetPhone': targetPhone,
+    });
+    if (map == null) throw Exception('Empty send response');
+    if (map['ok'] != true) {
+      throw Exception((map['error'] as String?) ?? 'Send failed');
+    }
+    return map;
+  }
+
+  static Future<void> waNativeLogout() async {
+    await _methodChannel.invokeMethod<Map<dynamic, dynamic>>('waNativeLogout');
+  }
+
+  static Future<bool> openWhatsAppApp() async {
+    final ok = await _methodChannel.invokeMethod<bool>('openWhatsAppApp');
+    return ok ?? false;
   }
 
   static Future<String> exportSoundMp4({

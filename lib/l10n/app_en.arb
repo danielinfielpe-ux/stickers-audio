@@ -285,5 +285,57 @@
   "fitRepeat": "Repeat",
   "fitFreeze": "Freeze",
   "syncOffsetLabel": "Sync:",
-  "sendSoundToWhatsapp": "Send with sound to WhatsApp"
+  "sendSoundToWhatsapp": "Send with sound to WhatsApp",
+  "waSoundPackTitle": "Add sound stickers to WhatsApp",
+  "waSoundUnlink": "Unlink WhatsApp",
+  "waSoundLinkedAs": "Linked as {phone}",
+  "@waSoundLinkedAs": {
+    "placeholders": {
+      "phone": {
+        "type": "String"
+      }
+    }
+  },
+  "waSoundLinked": "WhatsApp linked",
+  "waSoundIncludeSilent": "Also send silent stickers in this pack",
+  "waSoundSendingProgress": "Sending {current} of {total} to your \"You\" chat...",
+  "@waSoundSendingProgress": {
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "waSoundSentSuccess": "Done! {count} sticker(s) sent to your WhatsApp \"You\" chat",
+  "@waSoundSentSuccess": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "waSoundSentHint": "Open your own chat (\"You\") in WhatsApp to play them with sound, star/save them to Favorites, or forward them to any chat.",
+  "waSoundOpenWhatsapp": "Open WhatsApp",
+  "waSoundAlsoAddTray": "Also add pack to WhatsApp tray (without audio)",
+  "waSoundSendNow": "Send {count} sticker(s) with sound",
+  "@waSoundSendNow": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "waSoundLinkDesc": "WhatsApp's standard pack import strips audio. Link your number once with an 8-character code (no QR camera, no PC) to send real sound stickers to your \"You\" chat.",
+  "waSoundPhoneLabel": "WhatsApp phone number (with country code)",
+  "waSoundGeneratingCode": "Generating code...",
+  "waSoundGetCode": "Get pairing code",
+  "waSoundYourCode": "Enter this code in WhatsApp:",
+  "waSoundCodeInstructions": "Open WhatsApp -> Settings -> Linked devices -> Link a device -> Link with phone number instead.",
+  "waSoundCopyCode": "Copy code",
+  "waSoundCodeCopied": "Copied!",
+  "waSoundRetryPhone": "Use another phone number",
+  "waSoundAddSilentFallback": "Or add pack without audio (standard WhatsApp API)"
 }

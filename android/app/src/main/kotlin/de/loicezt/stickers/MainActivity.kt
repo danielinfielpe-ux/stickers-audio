@@ -18,6 +18,7 @@ import de.loicezt.stickers.video.VideoThumbnails
 import de.loicezt.stickers.video.WebPConfig
 import de.loicezt.stickers.video.WebpExifHelper
 import de.loicezt.stickers.video.WhatsAppStickerSanitizer
+import de.loicezt.stickers.whatsapp.WaNativeClient
 import de.loicezt.stickers.whatsapp.WhatsAppWebSenderActivity
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -370,6 +371,130 @@ class MainActivity : FlutterActivity() {
                     }
                     startActivity(intent)
                     result.success(null)
+                }
+
+                "waNativeStatus" -> {
+                    scope.launch {
+                        try {
+                            val res = withContext(Dispatchers.IO) {
+                                WaNativeClient.getStatus(applicationContext)
+                            }
+                            result.success(res)
+                        } catch (e: Throwable) {
+                            Log.e("MainActivity", "waNativeStatus failed", e)
+                            result.error("WA_STATUS_FAILED", e.message ?: e.javaClass.simpleName, null)
+                        }
+                    }
+                }
+
+                "waNativePairPhone" -> {
+                    val args = call.arguments as Map<*, *>
+                    val phone = (args["phone"] as? String) ?: ""
+                    scope.launch {
+                        try {
+                            val res = withContext(Dispatchers.IO) {
+                                WaNativeClient.pairPhone(applicationContext, phone)
+                            }
+                            result.success(res)
+                        } catch (e: Throwable) {
+                            Log.e("MainActivity", "waNativePairPhone failed", e)
+                            result.error("WA_PAIR_FAILED", e.message ?: e.javaClass.simpleName, null)
+                        }
+                    }
+                }
+
+                "waNativeSendSoundSticker" -> {
+                    val args = call.arguments as Map<*, *>
+                    val stickerPath = args["stickerPath"] as String
+                    val audioPath = args["audioPath"] as String
+                    val audioDurationMs = (args["audioDurationMs"] as? Number)?.toInt() ?: 3000
+                    @Suppress("UNCHECKED_CAST")
+                    val waveform = (args["waveform"] as? List<Number>)?.map { it.toInt() }
+                    val packName = (args["packName"] as? String) ?: ""
+                    val publisher = (args["publisher"] as? String) ?: ""
+                    @Suppress("UNCHECKED_CAST")
+                    val emojis = (args["emojis"] as? List<String>) ?: listOf("🔊")
+                    val targetPhone = (args["targetPhone"] as? String) ?: ""
+                    scope.launch {
+                        try {
+                            val res = withContext(Dispatchers.IO) {
+                                WaNativeClient.sendSoundSticker(
+                                    context = applicationContext,
+                                    stickerFile = File(stickerPath),
+                                    audioFile = File(audioPath),
+                                    audioDurationMs = audioDurationMs,
+                                    waveform = waveform,
+                                    packName = packName,
+                                    publisher = publisher,
+                                    emojis = emojis,
+                                    targetPhone = targetPhone
+                                )
+                            }
+                            result.success(res)
+                        } catch (e: Throwable) {
+                            Log.e("MainActivity", "waNativeSendSoundSticker failed", e)
+                            result.error("WA_SEND_SOUND_FAILED", e.message ?: e.javaClass.simpleName, null)
+                        }
+                    }
+                }
+
+                "waNativeSendPlainSticker" -> {
+                    val args = call.arguments as Map<*, *>
+                    val stickerPath = args["stickerPath"] as String
+                    val packName = (args["packName"] as? String) ?: ""
+                    val publisher = (args["publisher"] as? String) ?: ""
+                    @Suppress("UNCHECKED_CAST")
+                    val emojis = (args["emojis"] as? List<String>) ?: listOf("😀")
+                    val targetPhone = (args["targetPhone"] as? String) ?: ""
+                    scope.launch {
+                        try {
+                            val res = withContext(Dispatchers.IO) {
+                                WaNativeClient.sendPlainSticker(
+                                    context = applicationContext,
+                                    stickerFile = File(stickerPath),
+                                    packName = packName,
+                                    publisher = publisher,
+                                    emojis = emojis,
+                                    targetPhone = targetPhone
+                                )
+                            }
+                            result.success(res)
+                        } catch (e: Throwable) {
+                            Log.e("MainActivity", "waNativeSendPlainSticker failed", e)
+                            result.error("WA_SEND_PLAIN_FAILED", e.message ?: e.javaClass.simpleName, null)
+                        }
+                    }
+                }
+
+                "waNativeLogout" -> {
+                    scope.launch {
+                        try {
+                            val res = withContext(Dispatchers.IO) {
+                                WaNativeClient.logout(applicationContext)
+                            }
+                            result.success(res)
+                        } catch (e: Throwable) {
+                            Log.e("MainActivity", "waNativeLogout failed", e)
+                            result.error("WA_LOGOUT_FAILED", e.message ?: e.javaClass.simpleName, null)
+                        }
+                    }
+                }
+
+                "openWhatsAppApp" -> {
+                    try {
+                        val pm = packageManager
+                        val launch = pm.getLaunchIntentForPackage("com.whatsapp")
+                            ?: pm.getLaunchIntentForPackage("com.whatsapp.w4b")
+                        if (launch != null) {
+                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(launch)
+                            result.success(true)
+                        } else {
+                            result.success(false)
+                        }
+                    } catch (e: Throwable) {
+                        result.success(false)
+                    }
                 }
 
                 "exportSoundMp4" -> {

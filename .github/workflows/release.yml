@@ -1,0 +1,206 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v1.5.0-alpha-1). Defaults to version from pubspec.yaml + short SHA.'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '21'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Create API Keys Stub
+        env:
+          FONTS_API_KEY: ${{ secrets.FONTS_API_KEY }}
+        run: |
+          python3 -c '
+          import os, json
+          key = os.environ.get("FONTS_API_KEY", "")
+          with open("lib/src/api_keys.dart", "w", encoding="utf-8") as f:
+              f.write(f"String fontsKey = {json.dumps(key)};\n")
+          '
+
+      - name: Configure release signing if secrets are present
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "${{ github.workspace }}/android/keystore.jks"
+            cat <<EOF > android/key.properties
+          storeFile=${{ github.workspace }}/android/keystore.jks
+          keyAlias=${KEY_ALIAS}
+          storePassword=${KEYSTORE_PASSWORD}
+          keyPassword=${KEY_PASSWORD}
+          EOF
+            echo "Configured release keystore signing."
+          else
+            echo "KEYSTORE_BASE64 secret not set; falling back to debug signing config."
+          fi
+
+      - name: Install dependencies and generate localizations
+        run: |
+          flutter pub get
+          flutter gen-l10n
+
+      - name: Run Flutter tests
+        run: flutter test
+
+      - name: Build universal release APK
+        run: flutter build apk --release
+
+      - name: Build split-per-ABI release APKs
+        run: flutter build apk --release --split-per-abi
+
+      - name: Prepare release APKs
+        run: |
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          mkdir -p release-apks
+          cp build/app/outputs/flutter-apk/app-release.apk "release-apks/stickers-${SHORT_SHA}.apk"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "release-apks/stickers-${SHORT_SHA}-arm64-v8a.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "release-apks/stickers-${SHORT_SHA}-armeabi-v7a.apk"
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk "release-apks/stickers-${SHORT_SHA}-x86_64.apk"
+          ls -lh release-apks/
+
+      - name: Generate release metadata and changelog
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+
+          def run(cmd):
+              return subprocess.check_output(cmd, text=True).strip()
+
+          short_sha = run(["git", "rev-parse", "--short", "HEAD"])
+          input_tag = os.environ.get("INPUT_TAG", "").strip()
+          ref_type = os.environ.get("REF_TYPE", "")
+          ref_name = os.environ.get("REF_NAME", "")
+
+          if ref_type == "tag" and ref_name:
+              tag = ref_name
+          elif input_tag:
+              tag = input_tag
+          else:
+              version = "1.0.0"
+              with open("pubspec.yaml", encoding="utf-8") as f:
+                  for line in f:
+                      if line.startswith("version:"):
+                          raw = line.split(":", 1)[1].strip()
+                          version = raw.split("+", 1)[0].strip()
+                          break
+              tag = f"v{version}-{short_sha}"
+
+          # Format release title matching upstream convention: v1.4.0-alpha-3 -> 1.4.0 Alpha 3
+          raw_title = tag[1:] if tag.startswith("v") else tag
+          m = re.match(r"^([0-9]+\.[0-9]+\.[0-9]+)(?:-(alpha|beta|rc)-?([0-9]+))?$", raw_title, re.IGNORECASE)
+          if m:
+              base_ver, pre_kind, pre_num = m.groups()
+              if pre_kind:
+                  kind_label = "RC" if pre_kind.lower() == "rc" else pre_kind.capitalize()
+                  release_name = f"{base_ver} {kind_label} {pre_num}"
+              else:
+                  release_name = base_ver
+          else:
+              release_name = raw_title.replace("-", " ")
+
+          prerelease = "true" if re.search(r"(alpha|beta|rc)", tag, re.IGNORECASE) else "false"
+
+          # Determine commit range since previous tag
+          prev_tag = None
+          try:
+              tag_exists = subprocess.run(
+                  ["git", "rev-parse", "--verify", f"refs/tags/{tag}"],
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+              ).returncode == 0
+              target = f"{tag}^" if tag_exists else "HEAD"
+              prev_tag = run(["git", "describe", "--tags", "--abbrev=0", target])
+          except subprocess.CalledProcessError:
+              prev_tag = None
+
+          log_range = f"{prev_tag}..HEAD" if prev_tag else "HEAD"
+          subjects_raw = run(["git", "log", log_range, "--no-merges", "--pretty=format:%s"])
+          subjects = [s.strip() for s in subjects_raw.splitlines() if s.strip()]
+
+          features = []
+          fixes = []
+          for subj in subjects:
+              if re.match(r"^fix(ed|es)?[:\s-]", subj, re.IGNORECASE):
+                  fixes.append(subj)
+              else:
+                  features.append(subj)
+
+          lines = []
+          if features:
+              lines.append("## New features")
+              lines.extend(f"- {item}" for item in features)
+              lines.append("")
+          if fixes:
+              lines.append("## Fixes")
+              lines.extend(f"- {item}" for item in fixes)
+              lines.append("")
+          if not lines:
+              lines = ["## New features", "- Maintenance release", ""]
+
+          with open("release-notes.md", "w", encoding="utf-8") as f:
+              f.write("\n".join(lines))
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"tag={tag}\n")
+              out.write(f"name={release_name}\n")
+              out.write(f"prerelease={prerelease}\n")
+
+          print(f"Release tag={tag}, name={release_name}, prerelease={prerelease}, range={log_range}")
+          PY
+          cat release-notes.md
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.name }}
+          body_path: release-notes.md
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          files: release-apks/*.apk
+          token: ${{ secrets.GITHUB_TOKEN }}

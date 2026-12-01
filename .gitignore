@@ -50,8 +50,3 @@ app.*.map.json
 
 api_keys.dart
 
-# Sound sticker bridge runtime files & WhatsApp credentials
-sound-bridge/node_modules/
-sound-bridge/whatsapp_session/
-sound-bridge/.env
-

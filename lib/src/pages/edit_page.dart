@@ -12,6 +12,7 @@ import 'package:matrix_gesture_detector/matrix_gesture_detector.dart';
 import 'package:stickers/generated/intl/app_localizations.dart';
 import 'package:stickers/src/audio/audio_service.dart';
 import 'package:stickers/src/audio/sound_encoding_planner.dart';
+import 'package:stickers/src/audio/sticker_options_model.dart';
 import 'package:stickers/src/checker_painter.dart';
 import 'package:stickers/src/data/editor_data.dart';
 import 'package:stickers/src/data/load_store.dart';
@@ -31,6 +32,7 @@ import 'package:stickers/src/video/common.dart';
 import 'package:stickers/src/video/gif_transcoder.dart';
 import 'package:stickers/src/video/overlay_encode.dart';
 import 'package:stickers/src/widgets/draw_layer.dart';
+import 'package:stickers/src/widgets/sticker_options_map_tab.dart';
 import 'package:stickers/src/widgets/text_layer.dart';
 import 'package:vector_math/vector_math_64.dart' hide Colors;
 import 'package:video_player/video_player.dart';
@@ -93,6 +95,20 @@ class _EditPageState extends State<EditPage> {
   AudioPlaybackState _audioPlayback = const AudioPlaybackState();
   StreamSubscription<AudioPlaybackState>? _audioSub;
 
+  // WA-audio-stickers Resolution × FPS options map state
+  StickerOptionsAnalysis? _optionsAnalysis;
+  StickerOptionCell? _selectedOption;
+  bool _analyzingOptions = false;
+  String? _optionsError;
+  bool _stereoAudio = false;
+  int _syncMs = 0;
+  StickerFitMode _fitMode = StickerFitMode.independiente;
+  int _analysisGen = 0;
+  Future<void>? _analysisFuture;
+
+  bool get _supportsOptionsMap =>
+      widget.mediaType == StickerMediaType.video && widget.index != trayIndex && !widget.returnResult;
+
   /// The sticker is 512x512 as opposed to the canvas, which is why we need a scale factor
   double scaleFactor = 0;
   final List<EditorLayer> _layers = [];
@@ -135,7 +151,53 @@ class _EditPageState extends State<EditPage> {
       if (!mounted) return;
       setState(() => _audioPlayback = state);
     });
-    _initAudio(data);
+    _initAudioAndOptions(data);
+  }
+
+  Future<void> _initAudioAndOptions(EditorData? data) async {
+    await _initAudio(data);
+    if (mounted && _supportsOptionsMap) {
+      _triggerAnalyzeOptions();
+    }
+  }
+
+  void _triggerAnalyzeOptions() {
+    _analysisFuture = _analyzeOptions();
+  }
+
+  Future<void> _analyzeOptions() async {
+    if (!_supportsOptionsMap) return;
+    final gen = ++_analysisGen;
+    if (mounted) {
+      setState(() {
+        _analyzingOptions = true;
+        _optionsError = null;
+      });
+    }
+    try {
+      final fitMode = _audioDraft != null ? _fitMode : StickerFitMode.independiente;
+      final audioDurationMs = _audioDraft?.selectedDurationMs;
+      final analysis = await AudioService.analyzeStickerOptions(
+        mediaPath: _source.path,
+        fitMode: fitMode,
+        audioDurationMs: audioDurationMs,
+        maxBytes: StickerOptionsModel.maxStickerBytes,
+      );
+      if (!mounted || gen != _analysisGen) return;
+      setState(() {
+        _optionsAnalysis = analysis;
+        _selectedOption = analysis.auto;
+        _analyzingOptions = false;
+        _optionsError = null;
+      });
+    } catch (e) {
+      debugPrint("Could not analyze sticker options: $e");
+      if (!mounted || gen != _analysisGen) return;
+      setState(() {
+        _analyzingOptions = false;
+        _optionsError = e.toString();
+      });
+    }
   }
 
   Future<void> _initAudio(EditorData? data) async {
@@ -489,6 +551,35 @@ class _EditPageState extends State<EditPage> {
                     ),
                   );
 
+            final Widget optionsMapTab = _supportsOptionsMap
+                ? StickerOptionsMapTab(
+                    analysis: _optionsAnalysis,
+                    selected: _selectedOption,
+                    loading: _analyzingOptions,
+                    error: _optionsError,
+                    hasAudio: _audioDraft != null,
+                    audioDurationMs: _audioDraft?.selectedDurationMs ?? 0,
+                    stereoAudio: _stereoAudio,
+                    syncMs: _syncMs,
+                    fitMode: _fitMode,
+                    onSelectCell: (cell) {
+                      setState(() => _selectedOption = cell);
+                    },
+                    onStereoChanged: (val) {
+                      setState(() => _stereoAudio = val);
+                    },
+                    onSyncMsChanged: (ms) {
+                      setState(() => _syncMs = ms);
+                    },
+                    onFitModeChanged: (mode) {
+                      if (_fitMode == mode) return;
+                      setState(() => _fitMode = mode);
+                      _triggerAnalyzeOptions();
+                    },
+                    onRecalculate: _triggerAnalyzeOptions,
+                  )
+                : const SizedBox.shrink();
+
             final imageDisplay = LayoutBuilder(builder: (context, constraints) {
               final newScaleFactor = constraints.biggest.width / 512;
               if (scaleFactor != newScaleFactor) {
@@ -683,6 +774,7 @@ class _EditPageState extends State<EditPage> {
                                   undoButtons,
                                   if (_drawing) SizedBox(height: 12),
                                   audioPreviewBar,
+                                  optionsMapTab,
                                   doneButton,
                                 ],
                               ),
@@ -711,6 +803,7 @@ class _EditPageState extends State<EditPage> {
                         undoButtons,
                         SizedBox(height: 12),
                         audioPreviewBar,
+                        optionsMapTab,
                         doneButton,
                       ],
                     ),
@@ -813,6 +906,9 @@ class _EditPageState extends State<EditPage> {
         deleteTemporaryFile(old.sourcePath);
       }
       setState(() => _audioDraft = res);
+      if (_supportsOptionsMap && _fitMode != StickerFitMode.independiente) {
+        _triggerAnalyzeOptions();
+      }
     }
   }
 
@@ -837,7 +933,102 @@ class _EditPageState extends State<EditPage> {
     if (old?.isTemporary == true) {
       deleteTemporaryFile(old!.sourcePath);
     }
-    setState(() => _audioDraft = null);
+    final needReanalyze = _supportsOptionsMap && _fitMode != StickerFitMode.independiente;
+    setState(() {
+      _audioDraft = null;
+      _fitMode = StickerFitMode.independiente;
+    });
+    if (needReanalyze) {
+      _triggerAnalyzeOptions();
+    }
+  }
+
+  Future<Uint8List> _retagBytes(
+    Uint8List rawWebp, {
+    required List<String> emojis,
+    String? soundSha256,
+  }) async {
+    final inFile = File('$mediaCacheDir/retag_in_${uid()}.webp');
+    final outFile = File('$mediaCacheDir/retag_out_${uid()}.webp');
+    try {
+      await inFile.writeAsBytes(rawWebp);
+      await AudioService.retagStickerWebp(
+        stickerPath: inFile.path,
+        outputPath: outFile.path,
+        packName: widget.pack.title,
+        publisher: widget.pack.author,
+        emojis: emojis,
+        soundSha256: soundSha256,
+        forceAnimatedForSound: false,
+      );
+      return await outFile.readAsBytes();
+    } finally {
+      try {
+        if (await inFile.exists()) await inFile.delete();
+      } catch (_) {}
+      try {
+        if (await outFile.exists()) await outFile.delete();
+      } catch (_) {}
+    }
+  }
+
+  Future<Uint8List> _exportWithSelectedOption(
+    RenderRepaintBoundary layers,
+    BuildContext context, {
+    required StickerOptionCell option,
+    EncodedAudioResult? encodedAudio,
+    required List<String> emojis,
+  }) async {
+    File? overlayFile;
+    final outFile = File('$mediaCacheDir/exported_opt_${uid()}.webp');
+    try {
+      if (_layers.isNotEmpty) {
+        final overlay = await renderSticker(layers);
+        final Uint8List overlayBytes;
+        try {
+          overlayBytes = await encodeWebp(overlay, const WebPConfig(lossless: true));
+        } finally {
+          overlay.dispose();
+        }
+        overlayFile = File('$mediaCacheDir/overlay_opt_${uid()}.webp');
+        await overlayFile.writeAsBytes(overlayBytes);
+      }
+
+      if (mounted) {
+        setState(() {
+          _message =
+              '${AppLocalizations.of(context)!.firstAttempt} (${option.side}×${option.side} · ${option.fps} fps)';
+          _exportProgress = null;
+        });
+      }
+
+      await AudioService.encodeWithOption(
+        mediaPath: _source.path,
+        overlayPath: overlayFile?.path,
+        outputPath: outFile.path,
+        side: option.side,
+        fps: option.fps,
+        fitMode: _audioDraft != null ? _fitMode : StickerFitMode.independiente,
+        audioDurationMs: encodedAudio?.durationMs ?? _audioDraft?.selectedDurationMs,
+        syncMs: _audioDraft != null ? _syncMs : 0,
+        maxBytes: StickerOptionsModel.maxStickerBytes,
+        packName: widget.pack.title,
+        publisher: widget.pack.author,
+        emojis: emojis,
+        soundSha256: encodedAudio?.soundSha256,
+      );
+
+      return await outFile.readAsBytes();
+    } finally {
+      try {
+        if (overlayFile != null && await overlayFile.exists()) {
+          await overlayFile.delete();
+        }
+      } catch (_) {}
+      try {
+        if (await outFile.exists()) await outFile.delete();
+      } catch (_) {}
+    }
   }
 
   Future<void> addSticker(BuildContext context, {bool replace = false}) async {
@@ -847,23 +1038,20 @@ class _EditPageState extends State<EditPage> {
     });
     String? tempEncodedAudioPath;
     try {
-      // Make sure the canvas shows the current state before capturing it.
-      await WidgetsBinding.instance.endOfFrame;
-      final layers = _layersKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
-
-      final Uint8List data;
-      if (widget.mediaType == StickerMediaType.picture) {
-        final image = await renderSticker(layers, background: _source);
-        try {
-          data = await encodeWebp(image, const WebPConfig(quality: 80));
-        } finally {
-          image.dispose();
+      // If options analysis is still in flight, wait briefly so the auto-recommended cell is ready.
+      if (_supportsOptionsMap && _selectedOption == null && _analysisFuture != null) {
+        if (mounted) {
+          setState(() {
+            _message = AppLocalizations.of(context)!.calculatingOptions;
+            _exportProgress = null;
+          });
         }
-      } else {
-        if (!context.mounted) return;
-        data = await exportAnimatedSticker(layers, context);
+        try {
+          await _analysisFuture;
+        } catch (_) {}
       }
 
+      // Encode audio first so we have soundSha256 to embed in the WebP EXIF (WA-audio-stickers format).
       EncodedAudioResult? encodedAudio;
       if (_audioDraft != null && !widget.returnResult && widget.index != trayIndex) {
         if (mounted) {
@@ -872,14 +1060,54 @@ class _EditPageState extends State<EditPage> {
             _exportProgress = null;
           });
         }
+        final isExternalAudio = _audioDraft!.sourcePath != widget.originalAudioSource;
         encodedAudio = await AudioService.extractAudio(
           inputPath: _audioDraft!.sourcePath,
           outputBase: '$mediaCacheDir/audio_${uid()}',
           startMs: _audioDraft!.startMs,
           endMs: _audioDraft!.endMs,
           leadMs: _audioDraft!.leadMs,
+          stereo: _stereoAudio,
+          fadeMs: isExternalAudio ? 8 : 0,
         );
         tempEncodedAudioPath = encodedAudio.outputPath;
+      }
+
+      // Make sure the canvas shows the current state before capturing it.
+      await WidgetsBinding.instance.endOfFrame;
+      final layers = _layersKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
+      final emojis = _editsExistingSticker
+          ? widget.pack.stickers[widget.index].emojis
+          : (encodedAudio != null ? const ['🔊'] : const ['😀']);
+
+      Uint8List data;
+      if (widget.mediaType == StickerMediaType.picture) {
+        final image = await renderSticker(layers, background: _source);
+        try {
+          data = await encodeWebp(image, const WebPConfig(quality: 80));
+        } finally {
+          image.dispose();
+        }
+        if (encodedAudio != null) {
+          data = await _retagBytes(data, emojis: emojis, soundSha256: encodedAudio.soundSha256);
+        }
+      } else {
+        if (!context.mounted) return;
+        final chosenOption = _supportsOptionsMap ? _selectedOption : null;
+        if (chosenOption != null) {
+          data = await _exportWithSelectedOption(
+            layers,
+            context,
+            option: chosenOption,
+            encodedAudio: encodedAudio,
+            emojis: emojis,
+          );
+        } else {
+          data = await exportAnimatedSticker(layers, context);
+          if (encodedAudio != null) {
+            data = await _retagBytes(data, emojis: emojis, soundSha256: encodedAudio.soundSha256);
+          }
+        }
       }
 
       final editorData = EditorData(

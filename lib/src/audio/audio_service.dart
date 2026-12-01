@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:stickers/src/audio/sticker_options_model.dart';
 
 /// Maximum supported sound sticker duration (60 seconds).
 const int maxSoundStickerMs = 60000;
@@ -75,6 +76,9 @@ class EncodedAudioResult {
   final int durationMs;
   final List<int> waveform;
   final int sizeBytes;
+  final String? soundSha256;
+  final int channels;
+  final int bitrateKbps;
 
   const EncodedAudioResult({
     required this.outputPath,
@@ -83,6 +87,9 @@ class EncodedAudioResult {
     required this.durationMs,
     required this.waveform,
     required this.sizeBytes,
+    this.soundSha256,
+    this.channels = 1,
+    this.bitrateKbps = 32,
   });
 
   factory EncodedAudioResult.fromMap(Map<dynamic, dynamic> map) {
@@ -94,6 +101,9 @@ class EncodedAudioResult {
       durationMs: (map['durationMs'] as num).toInt(),
       waveform: raw.map((e) => (e as num).toInt()).toList(),
       sizeBytes: (map['sizeBytes'] as num).toInt(),
+      soundSha256: map['soundSha256'] as String?,
+      channels: (map['channels'] as num?)?.toInt() ?? 1,
+      bitrateKbps: (map['bitrateKbps'] as num?)?.toInt() ?? 32,
     );
   }
 }
@@ -121,7 +131,8 @@ class AudioPlaybackState {
   }
 }
 
-/// Bridge to the native Android AudioEngine, SoundStickerMp4Exporter, and NativeAudioPlayer.
+/// Bridge to the native Android AudioEngine, StickerOptionsAnalyzer, SoundStickerMp4Exporter,
+/// NativeAudioPlayer, and integrated WhatsAppWebSenderActivity.
 class AudioService {
   static const _methodChannel = MethodChannel('de.loicezt.stickers/methods');
   static const _playerChannel = EventChannel('de.loicezt.stickers/audio_player');
@@ -160,6 +171,8 @@ class AudioService {
     required int endMs,
     int bitrateKbps = 32,
     int leadMs = 0,
+    bool stereo = false,
+    int fadeMs = 0,
   }) async {
     final map = await _methodChannel.invokeMethod<Map<dynamic, dynamic>>('extractAudio', {
       'inputPath': inputPath,
@@ -168,11 +181,111 @@ class AudioService {
       'endMs': endMs,
       'bitrateKbps': bitrateKbps,
       'leadMs': leadMs,
+      'stereo': stereo,
+      'fadeMs': fadeMs,
     });
     if (map == null) {
       throw Exception('Native audio extraction returned null');
     }
     return EncodedAudioResult.fromMap(map);
+  }
+
+  static Future<StickerOptionsAnalysis> analyzeStickerOptions({
+    required String mediaPath,
+    String? overlayPath,
+    StickerFitMode fitMode = StickerFitMode.independiente,
+    int? audioDurationMs,
+    int maxBytes = StickerOptionsModel.maxStickerBytes,
+  }) async {
+    final map = await _methodChannel.invokeMethod<Map<dynamic, dynamic>>('analyzeStickerOptions', {
+      'mediaPath': mediaPath,
+      'overlayPath': overlayPath,
+      'fitMode': fitMode.wireValue,
+      'audioDurationMs': audioDurationMs,
+      'maxBytes': maxBytes,
+    });
+    if (map == null) {
+      throw Exception('Options analysis returned null');
+    }
+    return StickerOptionsAnalysis.fromMap(map);
+  }
+
+  static Future<Map<dynamic, dynamic>> encodeWithOption({
+    required String mediaPath,
+    String? overlayPath,
+    required String outputPath,
+    required int side,
+    required int fps,
+    StickerFitMode fitMode = StickerFitMode.independiente,
+    int? audioDurationMs,
+    int syncMs = 0,
+    int maxBytes = StickerOptionsModel.maxStickerBytes,
+    String packName = '',
+    String publisher = '',
+    List<String> emojis = const ['🔊'],
+    String? soundSha256,
+  }) async {
+    final map = await _methodChannel.invokeMethod<Map<dynamic, dynamic>>('encodeWithOption', {
+      'mediaPath': mediaPath,
+      'overlayPath': overlayPath,
+      'outputPath': outputPath,
+      'side': side,
+      'fps': fps,
+      'fitMode': fitMode.wireValue,
+      'audioDurationMs': audioDurationMs,
+      'syncMs': syncMs,
+      'maxBytes': maxBytes,
+      'packName': packName,
+      'publisher': publisher,
+      'emojis': emojis,
+      'soundSha256': soundSha256,
+    });
+    if (map == null) {
+      throw Exception('Option encoding returned null');
+    }
+    return map;
+  }
+
+  static Future<String> retagStickerWebp({
+    required String stickerPath,
+    required String outputPath,
+    String packName = '',
+    String publisher = '',
+    List<String> emojis = const ['🔊'],
+    String? soundSha256,
+    bool forceAnimatedForSound = false,
+    int durationMs = 3000,
+  }) async {
+    final res = await _methodChannel.invokeMethod<String>('retagStickerWebp', {
+      'stickerPath': stickerPath,
+      'outputPath': outputPath,
+      'packName': packName,
+      'publisher': publisher,
+      'emojis': emojis,
+      'soundSha256': soundSha256,
+      'forceAnimatedForSound': forceAnimatedForSound,
+      'durationMs': durationMs,
+    });
+    if (res == null) throw Exception('Retag WebP failed');
+    return res;
+  }
+
+  static Future<void> openWhatsAppWebSender({
+    required String stickerPath,
+    required String audioPath,
+    required int audioDurationMs,
+    String packName = '',
+    String publisher = '',
+    List<String> emojis = const ['🔊'],
+  }) async {
+    await _methodChannel.invokeMethod<void>('openWhatsAppWebSender', {
+      'stickerPath': stickerPath,
+      'audioPath': audioPath,
+      'audioDurationMs': audioDurationMs,
+      'packName': packName,
+      'publisher': publisher,
+      'emojis': emojis,
+    });
   }
 
   static Future<String> exportSoundMp4({
@@ -216,17 +329,4 @@ class AudioService {
   static Future<void> seek(int positionMs) => _methodChannel.invokeMethod<void>('audioSeek', {'positionMs': positionMs});
 
   static Future<void> stop() => _methodChannel.invokeMethod<void>('audioStop');
-
-  static Future<String> prepareBridgeWebp({
-    required String sourcePath,
-    required String outputPath,
-    required int durationMs,
-  }) async {
-    final res = await _methodChannel.invokeMethod<String>('prepareBridgeWebp', {
-      'sourcePath': sourcePath,
-      'outputPath': outputPath,
-      'durationMs': durationMs,
-    });
-    return res ?? sourcePath;
-  }
 }

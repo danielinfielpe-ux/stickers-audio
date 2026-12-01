@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stickers/src/audio/myinstants_service.dart';
 import 'package:stickers/src/audio/sound_encoding_planner.dart';
-import 'package:stickers/src/audio/whatsapp_bridge_service.dart';
+import 'package:stickers/src/audio/sticker_options_model.dart';
 import 'package:stickers/src/data/sticker.dart';
 import 'package:stickers/src/globals.dart';
 
@@ -117,11 +117,94 @@ void main() {
     });
   });
 
-  group('WhatsAppBridgeService', () {
-    test('normalizes bridge URLs cleanly', () {
-      expect(WhatsAppBridgeService.normalizeBaseUrl('192.168.1.50:3847/'), 'http://192.168.1.50:3847');
-      expect(WhatsAppBridgeService.normalizeBaseUrl('https://bridge.local:8443///'), 'https://bridge.local:8443');
-      expect(() => WhatsAppBridgeService.normalizeBaseUrl('   '), throwsFormatException);
+  group('StickerOptionsModel (WA-audio-stickers port)', () {
+    test('captureFpsFor matches duration thresholds', () {
+      expect(StickerOptionsModel.captureFpsFor(5.0), 30);
+      expect(StickerOptionsModel.captureFpsFor(10.0), 30);
+      expect(StickerOptionsModel.captureFpsFor(15.0), 25);
+      expect(StickerOptionsModel.captureFpsFor(30.0), 20);
+      expect(StickerOptionsModel.captureFpsFor(60.0), 15);
+      expect(StickerOptionsModel.captureFpsFor(90.0), 12);
+    });
+
+    test('score penalizes sides below 192px and favors fluid fps', () {
+      expect(StickerOptionsModel.score(512, 25), greaterThan(StickerOptionsModel.score(512, 20)));
+      expect(StickerOptionsModel.score(256, 20), greaterThan(StickerOptionsModel.score(512, 10)));
+      expect(StickerOptionsModel.score(192, 15), greaterThan(StickerOptionsModel.score(128, 15)));
+    });
+
+    test('pickRecommended prefers <= 25 fps ok over 30 fps ok, then baja <= 25 fps', () {
+      final cells = [
+        StickerOptionCell(
+          side: 512,
+          fps: 30,
+          est: 700000,
+          estMin: 300000,
+          status: StickerOptionStatus.ok,
+          score: StickerOptionsModel.score(512, 30),
+        ),
+        StickerOptionCell(
+          side: 512,
+          fps: 25,
+          est: 650000,
+          estMin: 280000,
+          status: StickerOptionStatus.ok,
+          score: StickerOptionsModel.score(512, 25),
+        ),
+        StickerOptionCell(
+          side: 384,
+          fps: 20,
+          est: 450000,
+          estMin: 200000,
+          status: StickerOptionStatus.ok,
+          score: StickerOptionsModel.score(384, 20),
+        ),
+      ];
+      final rec = StickerOptionsModel.pickRecommended(cells);
+      expect(rec, isNotNull);
+      expect(rec!.side, 512);
+      expect(rec.fps, 25);
+
+      final lowOnly = [
+        StickerOptionCell(
+          side: 192,
+          fps: 10,
+          est: 800000,
+          estMin: 750000,
+          status: StickerOptionStatus.baja,
+          score: StickerOptionsModel.score(192, 10),
+        ),
+        StickerOptionCell(
+          side: 256,
+          fps: 10,
+          est: 1200000,
+          estMin: 1100000,
+          status: StickerOptionStatus.no,
+          score: StickerOptionsModel.score(256, 10),
+        ),
+      ];
+      final recLow = StickerOptionsModel.pickRecommended(lowOnly);
+      expect(recLow, isNotNull);
+      expect(recLow!.side, 192);
+      expect(recLow.status, StickerOptionStatus.baja);
+    });
+
+    test('audioPlan adapts bitrate within mono and stereo bounds', () {
+      final monoShort = StickerOptionsModel.audioPlan(10.0, channels: 1);
+      expect(monoShort.bitrateBps, 32000);
+      expect(monoShort.fits, isTrue);
+
+      final stereoShort = StickerOptionsModel.audioPlan(10.0, channels: 2);
+      expect(stereoShort.bitrateBps, 64000);
+      expect(stereoShort.fits, isTrue);
+
+      final stereoLong = StickerOptionsModel.audioPlan(60.0, channels: 2);
+      expect(stereoLong.bitrateBps, 64000);
+      expect(stereoLong.fits, isTrue);
+
+      final stereoTooLong = StickerOptionsModel.audioPlan(400.0, channels: 2);
+      expect(stereoTooLong.bitrateBps, 24000);
+      expect(stereoTooLong.fits, isFalse);
     });
   });
 }

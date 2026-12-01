@@ -256,62 +256,34 @@
   "mp4Description": "Square video with audio (up to 60s)",
   "soundBundleDescription": "ZIP with WebP sticker, Ogg/Opus audio & manifest",
   "mp4Background": "Background",
-  "soundExportNote": "WhatsApp's official pack API only imports silent WebP stickers. Use MP4 to share or try WhatsApp's gallery sticker creator, or Sound Bundle (ZIP) for bots and compatible tools.",
-  "sendWithSoundToWhatsApp": "Send with sound to WhatsApp",
-  "soundBridgeSettings": "Sound sticker bridge",
-  "soundBridgeSettingsDetails": "Connect to your local Baileys bridge to send real sound stickers",
-  "soundBridgeHelp": "Run sound-bridge/start.cmd on your PC (same Wi-Fi) and enter the printed URL. Leave target empty to send to your own \"Message Yourself\" chat.",
-  "bridgeUrlLabel": "Bridge URL",
-  "checkConnection": "Check connection",
-  "bridgeConnectedAs": "Connected as {phone}",
-  "@bridgeConnectedAs": {
+  "soundExportNote": "WhatsApp's official pack API only imports silent WebP stickers. Use \"Send with sound to WhatsApp\" on any sound sticker, MP4 to share, or Sound Bundle (ZIP) for compatible bots.",
+  "calculatingOptions": "Calculating resolution × FPS options...",
+  "optionsLowQualityShort": "low quality",
+  "optionsNoneFits": "Doesn't fit under 1 MB",
+  "optionsTabSubtitleOpen": "Tap to collapse quality & audio options",
+  "optionsTabSubtitleClosed": "Auto-selected · Tap to open options map",
+  "optionsMapTitle": "Options map (px × fps, ~KB)",
+  "recalculate": "Recalculate",
+  "optionsLegendOk": "Fits well",
+  "optionsLegendLow": "Low quality",
+  "optionsLegendNo": "Doesn't fit",
+  "optionsLegendRec": "★ recommended",
+  "optionsFpsWarn": "Above 25 fps, Android WhatsApp may play the sticker slightly slower.",
+  "calculateOptions": "Calculate options",
+  "stereoAudioLabel": "Stereo audio (2 channels)",
+  "stereoAudioNoFit": "Stereo audio exceeds 1 MB for this duration (will fall back to mono).",
+  "stereoAudioWarn": "Stereo enabled (~{size}). Uses higher bitrate than mono.",
+  "@stereoAudioWarn": {
     "placeholders": {
-      "phone": {
+      "size": {
         "type": "String"
       }
     }
   },
-  "bridgeWaitingLink": "Bridge reachable — link WhatsApp via QR in terminal or pairing code below",
-  "pairPhoneLabel": "Your phone (with country code)",
-  "pairCodeButton": "Get code",
-  "copiedCode": "Copied code {code}",
-  "@copiedCode": {
-    "placeholders": {
-      "code": {
-        "type": "String"
-      }
-    }
-  },
-  "pairCodeInstructions": "Tap to copy. In WhatsApp > Linked devices > Link with phone number, enter this code.",
-  "targetPhoneOptional": "Recipient phone (optional)",
-  "targetPhoneHint": "Empty = send to yourself",
-  "bridgeTokenOptional": "Bridge token (optional)",
-  "sendingSoundStickers": "Sending {current}/{total}...",
-  "@sendingSoundStickers": {
-    "placeholders": {
-      "current": {
-        "type": "int"
-      },
-      "total": {
-        "type": "int"
-      }
-    }
-  },
-  "soundStickerSentOne": "Sound sticker sent to WhatsApp ({seconds}s)!",
-  "@soundStickerSentOne": {
-    "placeholders": {
-      "seconds": {
-        "type": "int"
-      }
-    }
-  },
-  "soundStickerSentMany": "Sent {count} sound stickers to WhatsApp!",
-  "@soundStickerSentMany": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "sendNow": "Send"
+  "fitModeAudioLabel": "Video duration vs audio",
+  "fitIndependent": "Independent",
+  "fitRepeat": "Repeat",
+  "fitFreeze": "Freeze",
+  "syncOffsetLabel": "Sync:",
+  "sendSoundToWhatsapp": "Send with sound to WhatsApp"
 }

@@ -9,6 +9,7 @@ import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.os.Build
 import android.util.Log
+import de.loicezt.stickers.video.WebpExifHelper
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -58,7 +59,10 @@ object AudioEngine {
         val extension: String,
         val durationMs: Long,
         val waveform: List<Int>,
-        val sizeBytes: Long
+        val sizeBytes: Long,
+        val soundSha256: String,
+        val channels: Int = 1,
+        val bitrateKbps: Int = DEFAULT_OPUS_KBPS
     ) {
         fun toMap(): Map<String, Any?> = mapOf(
             "outputPath" to outputPath,
@@ -66,7 +70,10 @@ object AudioEngine {
             "extension" to extension,
             "durationMs" to durationMs,
             "waveform" to waveform,
-            "sizeBytes" to sizeBytes
+            "sizeBytes" to sizeBytes,
+            "soundSha256" to soundSha256,
+            "channels" to channels,
+            "bitrateKbps" to bitrateKbps
         )
     }
 
@@ -269,9 +276,10 @@ object AudioEngine {
     }
 
     /**
-     * Extracts `[startMs, endMs]` (up to 60 seconds) from [inputFile], resamples to 48 kHz mono,
-     * computes the 64-bar waveform, and encodes to Ogg/Opus (`outputBaseNoExt.ogg`) on API 29+
-     * with automatic AAC (`outputBaseNoExt.m4a`) fallback.
+     * Extracts `[startMs, endMs]` (up to 60 seconds) from [inputFile], resamples to 48 kHz
+     * (mono or stereo), applies optional short edge fade to avoid clicks, computes the 64-bar
+     * waveform, and encodes to Ogg/Opus (`outputBaseNoExt.ogg`) on API 29+ with automatic AAC
+     * (`outputBaseNoExt.m4a`) fallback.
      */
     fun extractAndEncodeAudio(
         inputFile: File,
@@ -279,34 +287,64 @@ object AudioEngine {
         startMs: Long,
         endMs: Long,
         bitrateKbps: Int = DEFAULT_OPUS_KBPS,
-        leadMs: Long = 0L
+        leadMs: Long = 0L,
+        stereo: Boolean = false,
+        fadeMs: Int = 0
     ): EncodedAudioResult {
         val clampedStart = max(0L, startMs)
         val clampedEnd = max(clampedStart + MIN_AUDIO_MS, min(endMs, clampedStart + MAX_AUDIO_MS))
         val durationMs = (clampedEnd - clampedStart).coerceIn(MIN_AUDIO_MS, MAX_AUDIO_MS)
+        val durSec = max(0.1, durationMs / 1000.0)
 
-        val pcm = decodeToExactMonoPcm(
+        val probe = probeAudio(inputFile)
+        val actualChannels = if (stereo && probe.channels >= 2) 2 else 1
+
+        // Adaptive bitrate plan matching WA-audio-stickers (keeps audio <= 1 MB)
+        val minBr = if (actualChannels == 2) 24_000 else 12_000
+        val maxBr = if (actualChannels == 2) 64_000 else max(32_000, bitrateKbps * 1000)
+        val plannedBitrateBps = ((0.9 * 1_000_000.0 * 8.0) / durSec).toInt().coerceIn(minBr, maxBr)
+
+        val pcmInterleaved = decodeToExactInterleavedPcm(
             file = inputFile,
             startMs = clampedStart,
             endMs = clampedEnd,
             targetSampleRate = TARGET_SAMPLE_RATE,
-            leadMs = leadMs
+            targetChannels = actualChannels,
+            leadMs = leadMs,
+            fadeMs = fadeMs
         )
-        val waveform = computeWaveformFromMonoPcm(pcm, EXPORT_WAVEFORM_BARS)
+        val monoForWaveform = if (actualChannels == 1) {
+            pcmInterleaved
+        } else {
+            ShortArray(pcmInterleaved.size / 2) { i ->
+                ((pcmInterleaved[i * 2].toInt() + pcmInterleaved[i * 2 + 1].toInt()) / 2).toShort()
+            }
+        }
+        val waveform = computeWaveformFromMonoPcm(monoForWaveform, EXPORT_WAVEFORM_BARS)
 
         // Try Ogg/Opus first on Android 10+ (API 29+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val oggFile = File("${outputBaseNoExt.absolutePath}.ogg")
             try {
-                encodePcmToOggOpus(pcm, oggFile, TARGET_SAMPLE_RATE, bitrateKbps.coerceIn(16, 128) * 1000)
+                encodePcmToOggOpus(
+                    pcm = pcmInterleaved,
+                    outputFile = oggFile,
+                    sampleRate = TARGET_SAMPLE_RATE,
+                    channels = actualChannels,
+                    bitrateBps = plannedBitrateBps
+                )
                 if (oggFile.exists() && oggFile.length() > 0L) {
+                    val bytes = oggFile.readBytes()
                     return EncodedAudioResult(
                         outputPath = oggFile.absolutePath,
                         mimeType = "audio/ogg; codecs=opus",
                         extension = "ogg",
                         durationMs = durationMs,
                         waveform = waveform,
-                        sizeBytes = oggFile.length()
+                        sizeBytes = bytes.size.toLong(),
+                        soundSha256 = WebpExifHelper.sha256Base64(bytes),
+                        channels = actualChannels,
+                        bitrateKbps = plannedBitrateBps / 1000
                     )
                 }
             } catch (e: Exception) {
@@ -315,47 +353,156 @@ object AudioEngine {
             }
         }
 
-        // Fallback: AAC-LC 48 kHz mono in M4A container (supported on all Android versions)
+        // Fallback: AAC-LC 48 kHz in M4A container (supported on all Android versions)
         val m4aFile = File("${outputBaseNoExt.absolutePath}.m4a")
-        encodePcmToAacM4a(pcm, m4aFile, TARGET_SAMPLE_RATE, max(48, bitrateKbps) * 1000)
+        val aacBps = max(if (actualChannels == 2) 64_000 else 48_000, plannedBitrateBps)
+        encodePcmToAacM4a(pcmInterleaved, m4aFile, TARGET_SAMPLE_RATE, aacBps, actualChannels)
+        val m4aBytes = m4aFile.readBytes()
         return EncodedAudioResult(
             outputPath = m4aFile.absolutePath,
             mimeType = "audio/mp4",
             extension = "m4a",
             durationMs = durationMs,
             waveform = waveform,
-            sizeBytes = m4aFile.length()
+            sizeBytes = m4aBytes.size.toLong(),
+            soundSha256 = WebpExifHelper.sha256Base64(m4aBytes),
+            channels = actualChannels,
+            bitrateKbps = aacBps / 1000
         )
     }
 
-    private fun encodePcmToOggOpus(pcm: ShortArray, outputFile: File, sampleRate: Int, bitrateBps: Int) {
+    private fun decodeToExactInterleavedPcm(
+        file: File,
+        startMs: Long,
+        endMs: Long,
+        targetSampleRate: Int,
+        targetChannels: Int,
+        leadMs: Long,
+        fadeMs: Int
+    ): ShortArray {
+        val clampedStart = max(0L, startMs)
+        val clampedEnd = max(clampedStart + MIN_AUDIO_MS, min(endMs, clampedStart + MAX_AUDIO_MS))
+        val targetDurationMs = (clampedEnd - clampedStart).coerceIn(MIN_AUDIO_MS, MAX_AUDIO_MS)
+        val expectedFrames = ((targetDurationMs * targetSampleRate) / 1000L).toInt().coerceAtLeast(1)
+
+        if (targetChannels == 1) {
+            val mono = decodeToExactMonoPcm(file, clampedStart, clampedEnd, targetSampleRate, leadMs)
+            applyEdgeFade(mono, 1, targetSampleRate, fadeMs)
+            return mono
+        }
+
+        val decodeStart = clampedStart + max(0L, leadMs)
+        val decodeEnd = clampedEnd + max(0L, leadMs)
+        val collected = ArrayList<ShortArray>()
+        var totalDecodedFrames = 0
+        var srcSampleRate = targetSampleRate
+
+        streamDecodedStereoSamples(
+            file = file,
+            startMs = decodeStart,
+            endMs = decodeEnd,
+            onChunk = { interleaved, frameCount, sr ->
+                srcSampleRate = sr
+                if (frameCount > 0) {
+                    collected.add(interleaved.copyOf(frameCount * 2))
+                    totalDecodedFrames += frameCount
+                }
+            }
+        )
+
+        val out = ShortArray(expectedFrames * 2)
+        if (totalDecodedFrames == 0) return out
+
+        val raw = ShortArray(totalDecodedFrames * 2)
+        var off = 0
+        for (chunk in collected) {
+            chunk.copyInto(raw, off)
+            off += chunk.size
+        }
+
+        if (srcSampleRate == targetSampleRate) {
+            val toCopyFrames = min(totalDecodedFrames, expectedFrames)
+            raw.copyInto(out, 0, 0, toCopyFrames * 2)
+        } else {
+            val ratio = srcSampleRate.toDouble() / targetSampleRate.toDouble()
+            val maxSrcIdx = totalDecodedFrames - 1
+            for (i in 0 until expectedFrames) {
+                val srcPos = i * ratio
+                val idx = floor(srcPos).toInt()
+                if (idx >= totalDecodedFrames) break
+                val frac = srcPos - idx
+                val nextIdx = min(idx + 1, maxSrcIdx)
+                for (ch in 0 until 2) {
+                    val s0 = raw[idx * 2 + ch].toDouble()
+                    val s1 = raw[nextIdx * 2 + ch].toDouble()
+                    out[i * 2 + ch] = (s0 + (s1 - s0) * frac)
+                        .roundToInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                        .toShort()
+                }
+            }
+        }
+        applyEdgeFade(out, 2, targetSampleRate, fadeMs)
+        return out
+    }
+
+    private fun applyEdgeFade(pcm: ShortArray, channels: Int, sampleRate: Int, fadeMs: Int) {
+        if (fadeMs <= 0) return
+        val totalFrames = pcm.size / channels
+        val fadeFrames = min(totalFrames / 2, ((fadeMs / 1000.0) * sampleRate).roundToInt())
+        if (fadeFrames <= 0) return
+        for (i in 0 until fadeFrames) {
+            val gain = i.toDouble() / fadeFrames.toDouble()
+            val endFrame = totalFrames - 1 - i
+            for (ch in 0 until channels) {
+                pcm[i * channels + ch] = (pcm[i * channels + ch] * gain).roundToInt().toShort()
+                pcm[endFrame * channels + ch] = (pcm[endFrame * channels + ch] * gain).roundToInt().toShort()
+            }
+        }
+    }
+
+    private fun encodePcmToOggOpus(
+        pcm: ShortArray,
+        outputFile: File,
+        sampleRate: Int,
+        channels: Int = 1,
+        bitrateBps: Int
+    ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             throw UnsupportedOperationException("MUXER_OUTPUT_OGG requires API 29+")
         }
-        val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, sampleRate, 1).apply {
+        val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, sampleRate, channels).apply {
             setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
-            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
+            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384 * channels)
         }
         encodePcmWithCodec(
             pcm = pcm,
             sampleRate = sampleRate,
+            channels = channels,
             mimeType = MediaFormat.MIMETYPE_AUDIO_OPUS,
             format = format,
             outputFile = outputFile,
             muxerOutputFormat = MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG,
-            frameSamples = 960 // 20ms at 48 kHz
+            frameSamples = 960 // 20ms at 48 kHz per channel
         )
     }
 
-    fun encodePcmToAacM4a(pcm: ShortArray, outputFile: File, sampleRate: Int, bitrateBps: Int) {
-        val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 1).apply {
+    fun encodePcmToAacM4a(
+        pcm: ShortArray,
+        outputFile: File,
+        sampleRate: Int,
+        bitrateBps: Int,
+        channels: Int = 1
+    ) {
+        val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, channels).apply {
             setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
             setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
-            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
+            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384 * channels)
         }
         encodePcmWithCodec(
             pcm = pcm,
             sampleRate = sampleRate,
+            channels = channels,
             mimeType = MediaFormat.MIMETYPE_AUDIO_AAC,
             format = format,
             outputFile = outputFile,
@@ -367,6 +514,7 @@ object AudioEngine {
     private fun encodePcmWithCodec(
         pcm: ShortArray,
         sampleRate: Int,
+        channels: Int,
         mimeType: String,
         format: MediaFormat,
         outputFile: File,
@@ -388,10 +536,11 @@ object AudioEngine {
             var trackIndex = -1
             val bufferInfo = MediaCodec.BufferInfo()
 
-            var sampleOffset = 0
+            val totalFrames = pcm.size / channels
+            var frameOffset = 0
             var inputDone = false
             var outputDone = false
-            val pcmBytes = ByteArray(frameSamples * 2)
+            val pcmBytes = ByteArray(frameSamples * channels * 2)
 
             while (!outputDone) {
                 if (!inputDone) {
@@ -399,23 +548,24 @@ object AudioEngine {
                     if (inIdx >= 0) {
                         val inBuf = encoder.getInputBuffer(inIdx)!!
                         inBuf.clear()
-                        if (sampleOffset >= pcm.size) {
-                            val eosPtsUs = (sampleOffset.toLong() * 1_000_000L) / sampleRate
+                        if (frameOffset >= totalFrames) {
+                            val eosPtsUs = (frameOffset.toLong() * 1_000_000L) / sampleRate
                             encoder.queueInputBuffer(inIdx, 0, 0, eosPtsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
                         } else {
-                            val count = min(frameSamples, pcm.size - sampleOffset)
-                            val ptsUs = (sampleOffset.toLong() * 1_000_000L) / sampleRate
-                            val byteCount = min(count * 2, inBuf.capacity())
-                            val actualSamples = byteCount / 2
-                            for (i in 0 until actualSamples) {
-                                val s = pcm[sampleOffset + i].toInt()
+                            val maxFramesForBuf = inBuf.capacity() / (2 * channels)
+                            val countFrames = min(frameSamples, min(totalFrames - frameOffset, maxFramesForBuf))
+                            val ptsUs = (frameOffset.toLong() * 1_000_000L) / sampleRate
+                            val sampleCount = countFrames * channels
+                            val baseIdx = frameOffset * channels
+                            for (i in 0 until sampleCount) {
+                                val s = pcm[baseIdx + i].toInt()
                                 pcmBytes[i * 2] = (s and 0xFF).toByte()
                                 pcmBytes[i * 2 + 1] = ((s shr 8) and 0xFF).toByte()
                             }
-                            inBuf.put(pcmBytes, 0, actualSamples * 2)
-                            encoder.queueInputBuffer(inIdx, 0, actualSamples * 2, ptsUs, 0)
-                            sampleOffset += actualSamples
+                            inBuf.put(pcmBytes, 0, sampleCount * 2)
+                            encoder.queueInputBuffer(inIdx, 0, sampleCount * 2, ptsUs, 0)
+                            frameOffset += countFrames
                         }
                     }
                 }
@@ -463,6 +613,166 @@ object AudioEngine {
                 muxer?.release()
             } catch (_: Exception) {
             }
+        }
+    }
+
+    private fun streamDecodedStereoSamples(
+        file: File,
+        startMs: Long,
+        endMs: Long,
+        onChunk: (interleaved: ShortArray, frameCount: Int, sampleRate: Int) -> Unit
+    ) {
+        val extractor = MediaExtractor()
+        var decoder: MediaCodec? = null
+        try {
+            extractor.setDataSource(file.absolutePath)
+            val audioTrackIndex = findAudioTrack(extractor)
+            if (audioTrackIndex < 0) return
+
+            val inputFormat = extractor.getTrackFormat(audioTrackIndex)
+            val mime = inputFormat.getString(MediaFormat.KEY_MIME) ?: return
+            extractor.selectTrack(audioTrackIndex)
+
+            val startUs = max(0L, startMs * 1000L)
+            val endUs = max(startUs, endMs * 1000L)
+            extractor.seekTo(max(0L, startUs - 500_000L), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+
+            var currentSampleRate = if (inputFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            } else {
+                TARGET_SAMPLE_RATE
+            }
+            var currentChannels = if (inputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            } else {
+                2
+            }
+            var currentPcmEncoding = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                inputFormat.containsKey(MediaFormat.KEY_PCM_ENCODING)
+            ) {
+                inputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING)
+            } else {
+                AudioFormat.ENCODING_PCM_16BIT
+            }
+
+            fun emitStereo(buf: ByteBuffer, size: Int, sampleTimeUs: Long) {
+                val safeChannels = max(1, currentChannels)
+                val bytesPerSample = when (currentPcmEncoding) {
+                    AudioFormat.ENCODING_PCM_FLOAT -> 4
+                    AudioFormat.ENCODING_PCM_8BIT -> 1
+                    else -> 2
+                }
+                val frameBytes = bytesPerSample * safeChannels
+                val totalFrames = size / frameBytes
+                if (totalFrames <= 0) return
+
+                val usPerFrame = 1_000_000.0 / max(1, currentSampleRate)
+                val chunkEndUs = sampleTimeUs + (totalFrames * usPerFrame).toLong()
+                if (chunkEndUs <= startUs || sampleTimeUs >= endUs) return
+
+                val firstFrame = if (sampleTimeUs < startUs) {
+                    ceil((startUs - sampleTimeUs) / usPerFrame).toInt().coerceIn(0, totalFrames)
+                } else 0
+                val lastFrame = if (chunkEndUs > endUs) {
+                    floor((endUs - sampleTimeUs) / usPerFrame).toInt().coerceIn(firstFrame, totalFrames)
+                } else totalFrames
+                val emitCount = lastFrame - firstFrame
+                if (emitCount <= 0) return
+
+                val stereo = ShortArray(emitCount * 2)
+                buf.position(firstFrame * frameBytes)
+                for (i in 0 until emitCount) {
+                    var left = 0.0
+                    var right = 0.0
+                    for (ch in 0 until safeChannels) {
+                        val s = when (currentPcmEncoding) {
+                            AudioFormat.ENCODING_PCM_FLOAT -> (buf.float.coerceIn(-1f, 1f) * 32767f).toDouble()
+                            AudioFormat.ENCODING_PCM_8BIT -> ((buf.get().toInt() and 0xFF) - 128) * 256.0
+                            else -> buf.short.toDouble()
+                        }
+                        if (ch == 0) left = s
+                        else if (ch == 1) right = s
+                    }
+                    if (safeChannels == 1) right = left
+                    stereo[i * 2] = left.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                    stereo[i * 2 + 1] = right.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                }
+                onChunk(stereo, emitCount, currentSampleRate)
+            }
+
+            if (mime == MediaFormat.MIMETYPE_AUDIO_RAW) {
+                val readBuf = ByteBuffer.allocate(32768).order(ByteOrder.LITTLE_ENDIAN)
+                while (true) {
+                    readBuf.clear()
+                    val tUs = extractor.sampleTime
+                    val sz = extractor.readSampleData(readBuf, 0)
+                    if (sz < 0 || tUs > endUs) break
+                    readBuf.limit(sz)
+                    emitStereo(readBuf, sz, tUs)
+                    extractor.advance()
+                }
+                return
+            }
+
+            decoder = MediaCodec.createDecoderByType(mime)
+            decoder.configure(inputFormat, null, null, 0)
+            decoder.start()
+
+            val bufferInfo = MediaCodec.BufferInfo()
+            var inputDone = false
+            var outputDone = false
+            while (!outputDone) {
+                if (!inputDone) {
+                    val inIdx = decoder.dequeueInputBuffer(10_000L)
+                    if (inIdx >= 0) {
+                        val inBuf = decoder.getInputBuffer(inIdx)!!
+                        val sz = extractor.readSampleData(inBuf, 0)
+                        val tUs = extractor.sampleTime
+                        if (sz < 0 || tUs > endUs + 200_000L) {
+                            decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputDone = true
+                        } else {
+                            decoder.queueInputBuffer(inIdx, 0, sz, tUs, 0)
+                            extractor.advance()
+                        }
+                    }
+                }
+                val outIdx = decoder.dequeueOutputBuffer(bufferInfo, 10_000L)
+                when {
+                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        val outFmt = decoder.outputFormat
+                        if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                            currentSampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        }
+                        if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                            currentChannels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                            outFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)
+                        ) {
+                            currentPcmEncoding = outFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                        }
+                    }
+                    outIdx >= 0 -> {
+                        val outBuf = decoder.getOutputBuffer(outIdx)
+                        if (outBuf != null && bufferInfo.size > 0) {
+                            outBuf.position(bufferInfo.offset)
+                            outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                            emitStereo(outBuf.slice().order(ByteOrder.LITTLE_ENDIAN), bufferInfo.size, bufferInfo.presentationTimeUs)
+                        }
+                        decoder.releaseOutputBuffer(outIdx, false)
+                        if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0 ||
+                            bufferInfo.presentationTimeUs > endUs
+                        ) {
+                            outputDone = true
+                        }
+                    }
+                }
+            }
+        } finally {
+            try { decoder?.stop() } catch (_: Exception) {}
+            try { decoder?.release() } catch (_: Exception) {}
+            try { extractor.release() } catch (_: Exception) {}
         }
     }
 

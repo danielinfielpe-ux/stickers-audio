@@ -12,9 +12,12 @@ import de.loicezt.stickers.audio.SoundStickerMp4Exporter
 import de.loicezt.stickers.video.CropAndScale
 import de.loicezt.stickers.video.LibWebP
 import de.loicezt.stickers.video.OverlayAndEncode
+import de.loicezt.stickers.video.StickerOptionsAnalyzer
 import de.loicezt.stickers.video.VideoThumbnails
 import de.loicezt.stickers.video.WebPConfig
+import de.loicezt.stickers.video.WebpExifHelper
 import de.loicezt.stickers.video.WhatsAppStickerSanitizer
+import de.loicezt.stickers.whatsapp.WhatsAppWebSenderActivity
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -218,6 +221,8 @@ class MainActivity : FlutterActivity() {
                     val endMs = (args["endMs"] as Number).toLong()
                     val bitrateKbps = (args["bitrateKbps"] as? Number)?.toInt() ?: AudioEngine.DEFAULT_OPUS_KBPS
                     val leadMs = (args["leadMs"] as? Number)?.toLong() ?: 0L
+                    val stereo = (args["stereo"] as? Boolean) ?: false
+                    val fadeMs = (args["fadeMs"] as? Number)?.toInt() ?: 0
                     scope.launch {
                         try {
                             val encoded = withContext(Dispatchers.IO) {
@@ -227,7 +232,9 @@ class MainActivity : FlutterActivity() {
                                     startMs = startMs,
                                     endMs = endMs,
                                     bitrateKbps = bitrateKbps,
-                                    leadMs = leadMs
+                                    leadMs = leadMs,
+                                    stereo = stereo,
+                                    fadeMs = fadeMs
                                 ).toMap()
                             }
                             result.success(encoded)
@@ -235,6 +242,129 @@ class MainActivity : FlutterActivity() {
                             result.error("EXTRACT_AUDIO_FAILED", e.message, null)
                         }
                     }
+                }
+
+                "analyzeStickerOptions" -> {
+                    val args = call.arguments as Map<*, *>
+                    val mediaPath = args["mediaPath"] as String
+                    val overlayPath = args["overlayPath"] as? String
+                    val fitMode = (args["fitMode"] as? String) ?: "independiente"
+                    val audioDurationMs = (args["audioDurationMs"] as? Number)?.toLong()
+                    val maxBytes = (args["maxBytes"] as? Number)?.toInt() ?: StickerOptionsAnalyzer.MAX_STICKER_BYTES
+                    scope.launch {
+                        try {
+                            val analysis = withContext(Dispatchers.IO) {
+                                StickerOptionsAnalyzer.analyze(
+                                    mediaFile = File(mediaPath),
+                                    overlayFile = overlayPath?.let { File(it) },
+                                    fitMode = fitMode,
+                                    audioDurationMs = audioDurationMs,
+                                    maxBytes = maxBytes
+                                )
+                            }
+                            result.success(analysis)
+                        } catch (e: Exception) {
+                            result.error("ANALYZE_OPTIONS_FAILED", e.message, null)
+                        }
+                    }
+                }
+
+                "encodeWithOption" -> {
+                    val args = call.arguments as Map<*, *>
+                    val mediaPath = args["mediaPath"] as String
+                    val overlayPath = args["overlayPath"] as? String
+                    val outputPath = args["outputPath"] as String
+                    val side = (args["side"] as Number).toInt()
+                    val fps = (args["fps"] as Number).toInt()
+                    val fitMode = (args["fitMode"] as? String) ?: "independiente"
+                    val audioDurationMs = (args["audioDurationMs"] as? Number)?.toLong()
+                    val syncMs = (args["syncMs"] as? Number)?.toInt() ?: 0
+                    val maxBytes = (args["maxBytes"] as? Number)?.toInt() ?: StickerOptionsAnalyzer.MAX_STICKER_BYTES
+                    val packName = (args["packName"] as? String) ?: ""
+                    val publisher = (args["publisher"] as? String) ?: ""
+                    @Suppress("UNCHECKED_CAST")
+                    val emojis = (args["emojis"] as? List<String>) ?: listOf("🔊")
+                    val soundSha256 = args["soundSha256"] as? String
+                    scope.launch {
+                        try {
+                            val res = withContext(Dispatchers.IO) {
+                                StickerOptionsAnalyzer.encodeWithOption(
+                                    mediaFile = File(mediaPath),
+                                    overlayFile = overlayPath?.let { File(it) },
+                                    outputFile = File(outputPath),
+                                    side = side,
+                                    fps = fps,
+                                    fitMode = fitMode,
+                                    audioDurationMs = audioDurationMs,
+                                    syncMs = syncMs,
+                                    maxBytes = maxBytes,
+                                    packName = packName,
+                                    publisher = publisher,
+                                    emojis = emojis,
+                                    soundSha256 = soundSha256
+                                )
+                            }
+                            result.success(res)
+                        } catch (e: Exception) {
+                            result.error("ENCODE_OPTION_FAILED", e.message, null)
+                        }
+                    }
+                }
+
+                "retagStickerWebp" -> {
+                    val args = call.arguments as Map<*, *>
+                    val stickerPath = args["stickerPath"] as String
+                    val outputPath = args["outputPath"] as String
+                    val packName = (args["packName"] as? String) ?: ""
+                    val publisher = (args["publisher"] as? String) ?: ""
+                    @Suppress("UNCHECKED_CAST")
+                    val emojis = (args["emojis"] as? List<String>) ?: listOf("🔊")
+                    val soundSha256 = args["soundSha256"] as? String
+                    val forceAnimated = (args["forceAnimatedForSound"] as? Boolean) ?: false
+                    val durationMs = (args["durationMs"] as? Number)?.toInt() ?: 3000
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                val exif = WebpExifHelper.buildWhatsAppExif(
+                                    packName = packName,
+                                    publisher = publisher,
+                                    emojis = emojis,
+                                    soundSha256 = soundSha256
+                                )
+                                val tagged = WebpExifHelper.retagWebp(
+                                    webpBytes = File(stickerPath).readBytes(),
+                                    exif = exif,
+                                    forceAnimatedForSound = forceAnimated,
+                                    durationMs = durationMs
+                                )
+                                File(outputPath).writeBytes(tagged)
+                            }
+                            result.success(outputPath)
+                        } catch (e: Exception) {
+                            result.error("RETAG_WEBP_FAILED", e.message, null)
+                        }
+                    }
+                }
+
+                "openWhatsAppWebSender" -> {
+                    val args = call.arguments as Map<*, *>
+                    val stickerPath = args["stickerPath"] as String
+                    val audioPath = args["audioPath"] as String
+                    val audioDurationMs = (args["audioDurationMs"] as? Number)?.toInt() ?: 3000
+                    val packName = (args["packName"] as? String) ?: ""
+                    val publisher = (args["publisher"] as? String) ?: ""
+                    @Suppress("UNCHECKED_CAST")
+                    val emojis = ArrayList((args["emojis"] as? List<String>) ?: listOf("🔊"))
+                    val intent = Intent(this@MainActivity, WhatsAppWebSenderActivity::class.java).apply {
+                        putExtra(WhatsAppWebSenderActivity.EXTRA_STICKER_PATH, stickerPath)
+                        putExtra(WhatsAppWebSenderActivity.EXTRA_AUDIO_PATH, audioPath)
+                        putExtra(WhatsAppWebSenderActivity.EXTRA_AUDIO_DURATION_MS, audioDurationMs)
+                        putExtra(WhatsAppWebSenderActivity.EXTRA_PACK_NAME, packName)
+                        putExtra(WhatsAppWebSenderActivity.EXTRA_PUBLISHER, publisher)
+                        putStringArrayListExtra(WhatsAppWebSenderActivity.EXTRA_EMOJIS, emojis)
+                    }
+                    startActivity(intent)
+                    result.success(null)
                 }
 
                 "exportSoundMp4" -> {
@@ -320,27 +450,6 @@ class MainActivity : FlutterActivity() {
                             result.success(prepared)
                         } catch (e: Exception) {
                             result.error("PREPARE_WA_PACK_FAILED", e.message, null)
-                        }
-                    }
-                }
-
-                "prepareBridgeWebp" -> {
-                    val args = call.arguments as Map<*, *>
-                    val sourcePath = args["sourcePath"] as String
-                    val outputPath = args["outputPath"] as String
-                    val durationMs = (args["durationMs"] as? Number)?.toInt() ?: 3000
-                    scope.launch {
-                        try {
-                            val resultPath = withContext(Dispatchers.IO) {
-                                WhatsAppStickerSanitizer.prepareForSoundBridge(
-                                    sourceFile = File(sourcePath),
-                                    outFile = File(outputPath),
-                                    durationMs = durationMs
-                                )
-                            }
-                            result.success(resultPath)
-                        } catch (e: Exception) {
-                            result.error("PREPARE_BRIDGE_WEBP_FAILED", e.message, null)
                         }
                     }
                 }

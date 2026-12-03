@@ -149,7 +149,8 @@ class MainActivity : FlutterActivity() {
                             overlayFile,
                             outputFile,
                             WebPConfig.fromMap(args["config"]!! as Map<*, *>),
-                            args["fps"]!! as Int
+                            args["fps"]!! as Int,
+                            (args["cornerRoundness"] as? Number)?.toDouble() ?: 0.0
                         )
                         result.success(null)
                     } catch (e: NullPointerException) {
@@ -241,7 +242,8 @@ class MainActivity : FlutterActivity() {
                                     bitrateKbps = bitrateKbps,
                                     leadMs = leadMs,
                                     stereo = stereo,
-                                    fadeMs = fadeMs
+                                    fadeMs = fadeMs,
+                                     gain = (args["gain"] as? Number)?.toDouble() ?: 1.0
                                 ).toMap()
                             }
                             result.success(encoded)
@@ -310,7 +312,8 @@ class MainActivity : FlutterActivity() {
                                     packName = packName,
                                     publisher = publisher,
                                     emojis = emojis,
-                                    soundSha256 = soundSha256
+                                    soundSha256 = soundSha256,
+                                     cornerRoundness = (args["cornerRoundness"] as? Number)?.toDouble() ?: 0.0
                                 )
                             }
                             result.success(res)

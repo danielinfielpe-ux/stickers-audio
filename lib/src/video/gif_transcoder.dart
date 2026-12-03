@@ -116,9 +116,10 @@ class GifTranscoder {
   static Future<Uint8List> transcodeWebpWithOverlay({
     required String webpPath,
     required Uint8List overlayBytes,
+    double cornerRoundness = 0,
     TranscodeProgress? onProgress,
   }) async {
-    return _runWithProgress(_transcodeWebpOverlayWorker, _WebpOverlayParams(webpPath, overlayBytes), onProgress);
+    return _runWithProgress(_transcodeWebpOverlayWorker, _WebpOverlayParams(webpPath, overlayBytes, cornerRoundness), onProgress);
   }
 
   /// Extracts [count] evenly spaced frames from the GIF, each scaled down so its shorter side
@@ -207,7 +208,8 @@ class _WebpOverlayParams {
   final String webpPath;
   final Uint8List overlayBytes;
 
-  _WebpOverlayParams(this.webpPath, this.overlayBytes);
+  final double cornerRoundness;
+  _WebpOverlayParams(this.webpPath, this.overlayBytes, this.cornerRoundness);
 }
 
 Uint8List _transcodeWebpOverlayWorker(_WebpOverlayParams params, TranscodeProgress report) {
@@ -236,8 +238,23 @@ Uint8List _transcodeWebpOverlayWorker(_WebpOverlayParams params, TranscodeProgre
   ];
 
   return _encodeUnderSizeLimit(attempts, webp.frames, (frame, fpsStep) {
-    final composed = img.Image.from(frame, noAnimation: true);
+    final composed = img.Image.from(frame, noAnimation: true).convert(numChannels: 4);
     img.compositeImage(composed, overlayImg!);
+    final r = min(composed.width, composed.height) * params.cornerRoundness.clamp(0.0, 1.0) / 2;
+    for (var y = 0; y < r.ceil(); y++) {
+      for (var x = 0; x < r.ceil(); x++) {
+        final dx = r - x - 0.5;
+        final dy = r - y - 0.5;
+        final coverage = (r + 0.5 - sqrt(dx * dx + dy * dy)).clamp(0.0, 1.0);
+        if (coverage == 1) continue;
+        for (final px in [x, composed.width - 1 - x]) {
+          for (final py in [y, composed.height - 1 - y]) {
+            final p = composed.getPixel(px, py);
+            p.a = (p.a * coverage).round();
+          }
+        }
+      }
+    }
     final rawDurationMs = frame.frameDuration > 0 ? frame.frameDuration : 100;
     composed.frameDuration = rawDurationMs * fpsStep;
     return composed;

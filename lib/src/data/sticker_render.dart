@@ -14,13 +14,16 @@ const _methodChannel = MethodChannel('de.loicezt.stickers/methods');
 /// Renders the editor layers in [layers] at sticker resolution, over [background] if given.
 ///
 /// The layers are captured from the editor canvas itself, so the sticker matches what the user sees.
-Future<ui.Image> renderSticker(RenderRepaintBoundary layers, {File? background}) async {
+Future<ui.Image> renderSticker(RenderRepaintBoundary layers, {File? background, double cornerRoundness = 0}) async {
   final canvasSize = layers.size.width;
   final scale = stickerSize / canvasSize;
   final overlay = await layers.toImage(pixelRatio: scale);
   try {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
+    if (cornerRoundness > 0) {
+      canvas.clipRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(0, 0, 512, 512), Radius.circular(256.0 * cornerRoundness.clamp(0.0, 1.0))));
+    }
     if (background != null) {
       final image = await _decode(background);
       try {

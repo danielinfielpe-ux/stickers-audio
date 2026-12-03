@@ -205,6 +205,7 @@ class AudioService {
     int leadMs = 0,
     bool stereo = false,
     int fadeMs = 0,
+    double gain = 1.0,
   }) async {
     final map = await _methodChannel.invokeMethod<Map<dynamic, dynamic>>('extractAudio', {
       'inputPath': inputPath,
@@ -215,6 +216,7 @@ class AudioService {
       'leadMs': leadMs,
       'stereo': stereo,
       'fadeMs': fadeMs,
+      'gain': gain,
     });
     if (map == null) {
       throw Exception('Native audio extraction returned null');
@@ -256,6 +258,7 @@ class AudioService {
     String publisher = '',
     List<String> emojis = const ['🔊'],
     String? soundSha256,
+    double cornerRoundness = 0,
   }) async {
     final map = await _methodChannel.invokeMethod<Map<dynamic, dynamic>>('encodeWithOption', {
       'mediaPath': mediaPath,
@@ -271,6 +274,7 @@ class AudioService {
       'publisher': publisher,
       'emojis': emojis,
       'soundSha256': soundSha256,
+      'cornerRoundness': cornerRoundness,
     });
     if (map == null) {
       throw Exception('Option encoding returned null');

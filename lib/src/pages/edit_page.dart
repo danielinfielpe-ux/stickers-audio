@@ -103,6 +103,8 @@ class _EditPageState extends State<EditPage> {
   bool _analyzingOptions = false;
   String? _optionsError;
   bool _stereoAudio = false;
+  double _audioGain = 1.0;
+  double _cornerRoundness = 0.0;
   int _syncMs = 0;
   StickerFitMode _fitMode = StickerFitMode.independiente;
   int _analysisGen = 0;
@@ -317,6 +319,45 @@ class _EditPageState extends State<EditPage> {
   bool _exporting = false;
   VideoPlayerController? _controller;
 
+  Future<void> _showAuraControls() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, refresh) => SafeArea(
+          child: SingleChildScrollView(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('AURA · Ajustes del sticker', style: Theme.of(context).textTheme.titleLarge),
+                  const SizedBox(height: 12),
+                  Text('Volumen exportado: ${(_audioGain * 100).round()}%'),
+                  Slider(min: 0, max: 5, divisions: 50, value: _audioGain,
+                    label: '${(_audioGain * 100).round()}%',
+                    onChanged: (v) { setState(() => _audioGain = v); refresh(() {}); }),
+                  const Text('Amplificación con limitador suave al exportar.'),
+                  const SizedBox(height: 12),
+                  Text('Redondeado: ${(_cornerRoundness * 100).round()}%'),
+                  Slider(min: 0, max: 1, divisions: 20, value: _cornerRoundness,
+                    label: '${(_cornerRoundness * 100).round()}%',
+                    onChanged: (v) { setState(() => _cornerRoundness = v); refresh(() {}); }),
+                  Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+                    for (final v in [0.0, 0.35, 1.0])
+                      TextButton(onPressed: () { setState(() => _cornerRoundness = v); refresh(() {}); },
+                        child: Text(v == 0 ? 'Original' : v == 1 ? 'Circular' : 'Redondo')),
+                  ]),
+                  FilledButton(onPressed: () => Navigator.pop(sheetContext), child: const Text('Listo')),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return PopScope(
@@ -342,6 +383,7 @@ class _EditPageState extends State<EditPage> {
             resizeToAvoidBottomInset: false,
             appBar: AppBar(
               title: Text(AppLocalizations.of(context)!.editYourSticker),
+              actions: [IconButton(tooltip: 'Volumen y forma', icon: const Icon(Icons.tune), onPressed: _exporting ? null : _showAuraControls)],
             ),
             child: SafeArea(
               child: LayoutBuilder(
@@ -617,7 +659,7 @@ class _EditPageState extends State<EditPage> {
                         }
                       }
                       return Container(
-                        decoration: BoxDecoration(borderRadius: BorderRadius.circular(24)),
+                        decoration: BoxDecoration(borderRadius: BorderRadius.circular(constraints.biggest.width * _cornerRoundness / 2)),
                         clipBehavior: Clip.antiAlias,
                         child: RepaintBoundary(
                           key: _rbKey,
@@ -1047,6 +1089,7 @@ class _EditPageState extends State<EditPage> {
         publisher: widget.pack.author,
         emojis: emojis,
         soundSha256: encodedAudio?.soundSha256,
+        cornerRoundness: _cornerRoundness,
       );
 
       return await outFile.readAsBytes();
@@ -1100,6 +1143,7 @@ class _EditPageState extends State<EditPage> {
           leadMs: _audioDraft!.leadMs,
           stereo: _stereoAudio,
           fadeMs: isExternalAudio ? 8 : 0,
+          gain: _audioGain,
         );
         tempEncodedAudioPath = encodedAudio.outputPath;
       }
@@ -1113,7 +1157,7 @@ class _EditPageState extends State<EditPage> {
 
       Uint8List data;
       if (widget.mediaType == StickerMediaType.picture) {
-        final image = await renderSticker(layers, background: _source);
+        final image = await renderSticker(layers, background: _source, cornerRoundness: _cornerRoundness);
         try {
           data = await encodeWebp(image, const WebPConfig(quality: 80));
         } finally {
@@ -1270,6 +1314,7 @@ class _EditPageState extends State<EditPage> {
       final result = await GifTranscoder.transcodeWebpWithOverlay(
         webpPath: _source.path,
         overlayBytes: await out.readAsBytes(),
+        cornerRoundness: _cornerRoundness,
         onProgress: (attempt, attempts, progress) {
           if (!mounted) return;
           final l10n = AppLocalizations.of(context)!;
@@ -1332,6 +1377,7 @@ class _EditPageState extends State<EditPage> {
           outputFile: output.path,
           config: config,
           fps: setting.fps,
+          cornerRoundness: _cornerRoundness,
         );
         await for (final update in service.progressStream) {
           if (update.status == Status.SUCCESS) {

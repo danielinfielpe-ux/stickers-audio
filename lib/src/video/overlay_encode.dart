@@ -54,6 +54,7 @@ class OverlayAndEncodeService {
     required String outputFile,
     required WebPConfig config,
     required int fps,
+    double cornerRoundness = 0,
   }) async {
     try {
       // The method name 'startOverlay' and the argument keys must match
@@ -65,6 +66,7 @@ class OverlayAndEncodeService {
           'overlayFile': overlayFile,
           'outputFile': outputFile,
           'fps': fps,
+          'cornerRoundness': cornerRoundness,
           'config': config.toMap(),
         },
       );

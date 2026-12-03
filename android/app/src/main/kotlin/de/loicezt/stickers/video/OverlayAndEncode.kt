@@ -60,7 +60,8 @@ class OverlayAndEncode {
         overlayFile: File,
         outputFile: File,
         config: WebPConfig,
-        maxFps: Int
+        maxFps: Int,
+        cornerRoundness: Double = 0.0
     ) {
         if (_status.value == State.RUNNING) {
             Log.w(LOG_TAG, "Encoding is already in progress. Ignoring new request.")
@@ -72,7 +73,7 @@ class OverlayAndEncode {
             _progress.value = ProgressState()
             try {
                 // MODIFIED: Pass maxFps to the encoding function
-                val webpData = doOverlayAndEncode(videoFile, overlayFile, config, maxFps)
+                val webpData = doOverlayAndEncode(videoFile, overlayFile, config, maxFps, cornerRoundness)
                 if (webpData != null) {
                     outputFile.writeBytes(webpData)
                     _status.value = State.SUCCESS
@@ -106,8 +107,10 @@ class OverlayAndEncode {
         videoFile: File,
         overlayFile: File,
         config: WebPConfig,
-        maxFps: Int
+        maxFps: Int,
+        cornerRoundness: Double
     ): ByteArray? {
+        val auraMask = AuraCornerMask(OUTPUT_DIMENSION, cornerRoundness)
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
         val glProcessor = OverlayGL()
@@ -216,6 +219,7 @@ class OverlayAndEncode {
                                 glProcessor.awaitNewFrame()
                                 glProcessor.drawFrame(overlayBitmap)
                                 glProcessor.readPixels(pixelBufferForReadback)
+                                auraMask.apply(pixelBufferForReadback)
 
                                 if (firstTimestampUs < 0L) {
                                     firstTimestampUs = decoderBufferInfo.presentationTimeUs

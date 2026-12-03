@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - dev
@@ -53,6 +54,12 @@ jobs:
           if [ -f build/app/outputs/flutter-apk/app-release-unsigned.apk ]; then
             mv build/app/outputs/flutter-apk/app-release-unsigned.apk build/app/outputs/flutter-apk/app-release.apk
           fi
+
+      - name: Upload AURA APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AURA-STICKERS-V1
+          path: build/app/outputs/flutter-apk/app-release.apk
 
       - name: Calculate APK size difference
         uses: jacobras/size-diff-action@v2

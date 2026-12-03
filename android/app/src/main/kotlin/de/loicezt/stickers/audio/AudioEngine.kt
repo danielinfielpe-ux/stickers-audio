@@ -289,7 +289,8 @@ object AudioEngine {
         bitrateKbps: Int = DEFAULT_OPUS_KBPS,
         leadMs: Long = 0L,
         stereo: Boolean = false,
-        fadeMs: Int = 0
+        fadeMs: Int = 0,
+        gain: Double = 1.0
     ): EncodedAudioResult {
         val clampedStart = max(0L, startMs)
         val clampedEnd = max(clampedStart + MIN_AUDIO_MS, min(endMs, clampedStart + MAX_AUDIO_MS))
@@ -313,6 +314,17 @@ object AudioEngine {
             leadMs = leadMs,
             fadeMs = fadeMs
         )
+        val boost = gain.coerceIn(0.0, 5.0)
+        if (boost != 1.0) {
+            for (i in pcmInterleaved.indices) {
+                val x = pcmInterleaved[i] * boost / 32768.0
+                val m = kotlin.math.abs(x)
+                val limited = if (boost <= 1.0 || m <= 0.85) m
+                    else 0.85 + 0.149 * (1.0 - kotlin.math.exp(-(m - 0.85) / 0.149))
+                pcmInterleaved[i] = ((if (x < 0) -limited else limited) * 32768.0)
+                    .roundToInt().coerceIn(-32768, 32767).toShort()
+            }
+        }
         val monoForWaveform = if (actualChannels == 1) {
             pcmInterleaved
         } else {

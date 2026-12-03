@@ -358,9 +358,11 @@ object StickerOptionsAnalyzer {
         packName: String = "",
         publisher: String = "",
         emojis: List<String> = listOf("🔊"),
-        soundSha256: String? = null
+        soundSha256: String? = null,
+        cornerRoundness: Double = 0.0
     ): Map<String, Any?> {
         val safeSide = side.coerceIn(64, 512)
+        val auraMask = AuraCornerMask(safeSide, cornerRoundness)
         val safeFps = fps.coerceIn(2, 30)
         val safeSyncMs = syncMs.coerceIn(0, 1000)
         val isWebp = mediaFile.name.lowercase().endsWith(".webp")
@@ -459,6 +461,7 @@ object StickerOptionsAnalyzer {
                         } else {
                             rgbaWrap.clear()
                             bmp.copyPixelsToBuffer(rgbaWrap)
+                            auraMask.apply(rgbaWrap)
                             val still = libWebP.nativeEncodeStill(rgba, safeSide, safeSide, cfg)
                                 ?: throw IllegalStateException("WebP frame encode failed at q=$quality")
                             val (payload, hasAlpha) = WebpExifHelper.extractImagePayload(still)

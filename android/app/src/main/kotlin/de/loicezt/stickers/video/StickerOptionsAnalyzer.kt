@@ -359,7 +359,10 @@ object StickerOptionsAnalyzer {
         publisher: String = "",
         emojis: List<String> = listOf("🔊"),
         soundSha256: String? = null,
-        cornerRoundness: Double = 0.0
+        cornerRoundness: Double = 0.0,
+        initialQuality: Int? = null,
+        minimumQuality: Int = 2,
+        highQuality: Boolean = false
     ): Map<String, Any?> {
         val safeSide = side.coerceIn(64, 512)
         val auraMask = AuraCornerMask(safeSide, cornerRoundness)
@@ -387,16 +390,15 @@ object StickerOptionsAnalyzer {
             )
 
             // Build quality descent list matching convert.js: Q_BY_SIDE[side] down by 10 to Q_MIN (15), plus fallback 8, 2
-            val qStart = Q_BY_SIDE[safeSide] ?: 55
+            val qStart = (initialQuality ?: Q_BY_SIDE[safeSide] ?: 55).coerceIn(2, 100)
+            val floor = minimumQuality.coerceIn(2, qStart)
             val qList = ArrayList<Int>()
             var q = qStart
-            while (q >= Q_MIN) {
+            while (q > floor) {
                 qList.add(q)
                 q -= 10
             }
-            if (qList.last() > Q_MIN) qList.add(Q_MIN)
-            qList.add(8)
-            qList.add(2)
+            qList.add(floor)
 
             data class EncodedSlot(val payload: ByteArray, val hasAlpha: Boolean, val fp: ByteArray)
 
@@ -435,7 +437,7 @@ object StickerOptionsAnalyzer {
                     }
                 }
 
-                val cfg = makeConfig(quality.toFloat())
+                val cfg = makeConfig(quality.toFloat(), highQuality)
                 val capturedSlots = ArrayList<EncodedSlot>()
                 var prevFp: ByteArray? = null
                 var prevSlot: EncodedSlot? = null
@@ -831,10 +833,10 @@ object StickerOptionsAnalyzer {
         return out
     }
 
-    private fun makeConfig(quality: Float): WebPConfig = WebPConfig(
+    private fun makeConfig(quality: Float, highQuality: Boolean = false): WebPConfig = WebPConfig(
         lossless = false,
         quality = quality,
-        method = 4,
+        method = if (highQuality) 6 else 4,
         imageHint = null,
         targetSize = null,
         targetPSNR = null,
@@ -846,7 +848,7 @@ object StickerOptionsAnalyzer {
         autofilter = null,
         alphaCompression = 1,
         alphaFiltering = null,
-        alphaQuality = null,
+        alphaQuality = if (highQuality) 100 else null,
         pass = null,
         showCompressed = null,
         preprocessing = null,

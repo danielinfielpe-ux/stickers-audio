@@ -33,7 +33,7 @@ Future<ui.Image> renderSticker(RenderRepaintBoundary layers, {File? background, 
           canvas: canvas,
           rect: Rect.fromLTWH(0, 0, image.width * fit, image.height * fit),
           image: image,
-          filterQuality: FilterQuality.medium,
+          filterQuality: FilterQuality.high,
         );
       } finally {
         image.dispose();

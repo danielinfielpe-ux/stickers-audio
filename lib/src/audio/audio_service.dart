@@ -259,6 +259,9 @@ class AudioService {
     List<String> emojis = const ['🔊'],
     String? soundSha256,
     double cornerRoundness = 0,
+    int? initialQuality,
+    int minimumQuality = 2,
+    bool highQuality = false,
   }) async {
     final map = await _methodChannel.invokeMethod<Map<dynamic, dynamic>>('encodeWithOption', {
       'mediaPath': mediaPath,
@@ -275,6 +278,9 @@ class AudioService {
       'emojis': emojis,
       'soundSha256': soundSha256,
       'cornerRoundness': cornerRoundness,
+      'initialQuality': initialQuality,
+      'minimumQuality': minimumQuality,
+      'highQuality': highQuality,
     });
     if (map == null) {
       throw Exception('Option encoding returned null');

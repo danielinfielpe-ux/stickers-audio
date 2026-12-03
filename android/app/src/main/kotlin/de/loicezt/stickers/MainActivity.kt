@@ -313,7 +313,10 @@ class MainActivity : FlutterActivity() {
                                     publisher = publisher,
                                     emojis = emojis,
                                     soundSha256 = soundSha256,
-                                     cornerRoundness = (args["cornerRoundness"] as? Number)?.toDouble() ?: 0.0
+                                     cornerRoundness = (args["cornerRoundness"] as? Number)?.toDouble() ?: 0.0,
+                                    initialQuality = (args["initialQuality"] as? Number)?.toInt(),
+                                    minimumQuality = (args["minimumQuality"] as? Number)?.toInt() ?: 2,
+                                    highQuality = args["highQuality"] as? Boolean ?: false
                                 )
                             }
                             result.success(res)

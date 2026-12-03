@@ -105,6 +105,11 @@ class _EditPageState extends State<EditPage> {
   bool _stereoAudio = false;
   double _audioGain = 1.0;
   double _cornerRoundness = 0.0;
+  String _qualityMode = 'HD';
+  int _qualitySide = 384;
+  int _qualityFps = 20;
+  int _qualityQ = 85;
+  bool _manualMap = false;
   int _syncMs = 0;
   StickerFitMode _fitMode = StickerFitMode.independiente;
   int _analysisGen = 0;
@@ -196,7 +201,7 @@ class _EditPageState extends State<EditPage> {
       if (!mounted || gen != _analysisGen) return;
       setState(() {
         _optionsAnalysis = analysis;
-        _selectedOption = analysis.auto;
+        if (!_manualMap) _selectedOption = analysis.auto;
         _analyzingOptions = false;
         _optionsError = null;
       });
@@ -319,9 +324,60 @@ class _EditPageState extends State<EditPage> {
   bool _exporting = false;
   VideoPlayerController? _controller;
 
+  void _setQualityMode(String mode) {
+    _qualityMode = mode;
+    _manualMap = false;
+    if (mode == 'Normal') {
+      _qualitySide = 256; _qualityFps = 15; _qualityQ = 60;
+    } else if (mode == 'HD') {
+      _qualitySide = 384; _qualityFps = 20; _qualityQ = 85;
+    } else if (mode == 'Ultra HD') {
+      _qualitySide = 512; _qualityFps = 30; _qualityQ = 100;
+    }
+  }
+
+  List<StickerOptionCell> _auraCandidates() {
+    final cells = _optionsAnalysis?.cells ?? const <StickerOptionCell>[];
+    StickerOptionCell make(int side, int fps) => StickerOptionCell(
+      side: side, fps: fps, est: 0, estMin: 0,
+      status: StickerOptionStatus.ok, score: 0,
+    );
+    if (_manualMap && _selectedOption != null) return [_selectedOption!];
+    final fitting = cells.where((c) => c.selectable &&
+        c.side <= _qualitySide && c.fps <= _qualityFps &&
+        c.fps >= 5).toList();
+    fitting.sort((a, b) {
+      final status = (a.status == StickerOptionStatus.ok ? 0 : 1)
+          .compareTo(b.status == StickerOptionStatus.ok ? 0 : 1);
+      if (status != 0) return status;
+      final resolution = b.side.compareTo(a.side);
+      if (resolution != 0) return resolution;
+      return b.fps.compareTo(a.fps);
+    });
+    final result = <StickerOptionCell>[];
+    void add(StickerOptionCell c) {
+      if (!result.any((x) => x.side == c.side && x.fps == c.fps)) result.add(c);
+    }
+    // Use the size estimates to avoid attempting an obviously oversized target.
+    if (fitting.isNotEmpty) {
+      add(fitting.first);
+      final lowerFps = fitting.where((c) => c.side == result.first.side && c.fps < result.first.fps).toList();
+      if (lowerFps.isNotEmpty) add(lowerFps.last);
+      final lowerSide = fitting.where((c) => c.side < result.first.side && c.status == StickerOptionStatus.ok).toList();
+      if (lowerSide.isNotEmpty) add(lowerSide.first);
+    } else {
+      add(make(_qualitySide, _qualityFps));
+      add(make(_qualitySide, min(_qualityFps, 5)));
+    }
+    if (_selectedOption != null) add(_selectedOption!);
+    if (result.isEmpty) add(make(_qualitySide, _qualityFps));
+    return result;
+  }
+
   Future<void> _showAuraControls() async {
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (sheetContext) => StatefulBuilder(
         builder: (context, refresh) => SafeArea(
           child: SingleChildScrollView(
@@ -331,7 +387,30 @@ class _EditPageState extends State<EditPage> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('AURA · Ajustes del sticker', style: Theme.of(context).textTheme.titleLarge),
+                  Text('AURA V2 · Ajustes del sticker', style: Theme.of(context).textTheme.titleLarge),
+                  const SizedBox(height: 12),
+                  const Text('Calidad de exportación'),
+                  Wrap(spacing: 6, children: [
+                    for (final mode in ['Normal', 'HD', 'Ultra HD', 'Personalizado'])
+                      ChoiceChip(label: Text(mode), selected: _qualityMode == mode,
+                        onSelected: (_) { setState(() => _setQualityMode(mode)); refresh(() {}); }),
+                  ]),
+                  Text('$_qualitySide × $_qualitySide · Q$_qualityQ · hasta $_qualityFps FPS'),
+                  if (_qualityMode == 'Personalizado') ...[
+                    DropdownButton<int>(value: _qualitySide, isExpanded: true,
+                      items: [256, 384, 512].map((v) => DropdownMenuItem(value: v, child: Text('$v × $v'))).toList(),
+                      onChanged: (v) { if (v != null) { setState(() { _qualitySide = v; _manualMap = false; }); refresh(() {}); } }),
+                    Text('Calidad WebP inicial: $_qualityQ'),
+                    Slider(min: 10, max: 100, divisions: 90, value: _qualityQ.toDouble(),
+                      onChanged: (v) { setState(() { _qualityQ = v.round(); _manualMap = false; }); refresh(() {}); }),
+                    Text('FPS objetivo: $_qualityFps'),
+                    Slider(min: 5, max: 30, divisions: 25, value: _qualityFps.toDouble(),
+                      onChanged: (v) { setState(() { _qualityFps = v.round(); _manualMap = false; }); refresh(() {}); }),
+                  ],
+                  const Text('Objetivos adaptativos: la nitidez y los FPS dependen del tamaño máximo. Las fotos conservan 512 × 512.'),
+                  if (_manualMap) const Text('La selección manual de la tabla tiene prioridad.'),
+                  SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Audio estéreo (si está disponible)'),
+                    value: _stereoAudio, onChanged: (v) { setState(() => _stereoAudio = v); refresh(() {}); }),
                   const SizedBox(height: 12),
                   Text('Volumen exportado: ${(_audioGain * 100).round()}%'),
                   Slider(min: 0, max: 5, divisions: 50, value: _audioGain,
@@ -621,7 +700,7 @@ class _EditPageState extends State<EditPage> {
                           syncMs: _syncMs,
                           fitMode: _fitMode,
                           onSelectCell: (cell) {
-                            setState(() => _selectedOption = cell);
+                            setState(() { _selectedOption = cell; _manualMap = true; });
                           },
                           onStereoChanged: (val) {
                             setState(() => _stereoAudio = val);
@@ -1049,6 +1128,7 @@ class _EditPageState extends State<EditPage> {
     RenderRepaintBoundary layers,
     BuildContext context, {
     required StickerOptionCell option,
+    bool allowLowQuality = false,
     EncodedAudioResult? encodedAudio,
     required List<String> emojis,
   }) async {
@@ -1075,7 +1155,7 @@ class _EditPageState extends State<EditPage> {
         });
       }
 
-      await AudioService.encodeWithOption(
+      final actual = await AudioService.encodeWithOption(
         mediaPath: _source.path,
         overlayPath: overlayFile?.path,
         outputPath: outFile.path,
@@ -1090,7 +1170,11 @@ class _EditPageState extends State<EditPage> {
         emojis: emojis,
         soundSha256: encodedAudio?.soundSha256,
         cornerRoundness: _cornerRoundness,
+        initialQuality: _qualityQ,
+        minimumQuality: allowLowQuality ? 2 : min(_qualityQ, _qualityMode == 'Normal' ? 30 : 45),
+        highQuality: _qualityMode != 'Normal',
       );
+      debugPrint('AURA export: ${actual["side"]}px, ${actual["fps"]} fps, Q${actual["quality"]}, ${actual["sizeBytes"]} bytes');
 
       return await outFile.readAsBytes();
     } finally {
@@ -1142,6 +1226,7 @@ class _EditPageState extends State<EditPage> {
           endMs: _audioDraft!.endMs,
           leadMs: _audioDraft!.leadMs,
           stereo: _stereoAudio,
+          bitrateKbps: _qualityMode == 'Normal' ? 32 : 64,
           fadeMs: isExternalAudio ? 8 : 0,
           gain: _audioGain,
         );
@@ -1159,7 +1244,11 @@ class _EditPageState extends State<EditPage> {
       if (widget.mediaType == StickerMediaType.picture) {
         final image = await renderSticker(layers, background: _source, cornerRoundness: _cornerRoundness);
         try {
-          data = await encodeWebp(image, const WebPConfig(quality: 80));
+          data = await encodeWebp(image, WebPConfig(quality: _qualityQ.toDouble(), method: 6));
+          // Reserve a little room for the metadata added after encoding.
+          for (var q = _qualityQ - 10; data.lengthInBytes > 97000 && q >= 10; q -= 10) {
+            data = await encodeWebp(image, WebPConfig(quality: q.toDouble(), method: 6));
+          }
         } finally {
           image.dispose();
         }
@@ -1168,15 +1257,24 @@ class _EditPageState extends State<EditPage> {
         }
       } else {
         if (!context.mounted) return;
-        final chosenOption = _supportsOptionsMap ? _selectedOption : null;
-        if (chosenOption != null) {
-          data = await _exportWithSelectedOption(
-            layers,
-            context,
-            option: chosenOption,
-            encodedAudio: encodedAudio,
-            emojis: emojis,
-          );
+        if (_supportsOptionsMap) {
+          final candidates = _auraCandidates();
+          Uint8List? exported;
+          for (var i = 0; i < candidates.length; i++) {
+            if (!context.mounted) return;
+            try {
+              exported = await _exportWithSelectedOption(
+                layers, context, option: candidates[i],
+                allowLowQuality: i == candidates.length - 1,
+                encodedAudio: encodedAudio, emojis: emojis,
+              );
+              break;
+            } on PlatformException catch (e) {
+              if (i == candidates.length - 1 ||
+                  !(e.message ?? '').contains('Sticker exceeds')) rethrow;
+            }
+          }
+          data = exported!;
         } else {
           data = await exportAnimatedSticker(layers, context);
           if (encodedAudio != null) {
@@ -1282,7 +1380,7 @@ class _EditPageState extends State<EditPage> {
   }
 
   Future<Uint8List> exportAnimatedSticker(RenderRepaintBoundary layers, BuildContext context) async {
-    if (_isWebpVideo && _layers.isEmpty) {
+    if (_isWebpVideo && _layers.isEmpty && _cornerRoundness == 0) {
       return await _source.readAsBytes();
     }
     final overlay = await renderSticker(layers);
@@ -1369,7 +1467,7 @@ class _EditPageState extends State<EditPage> {
           lossless: false,
           quality: setting.quality.toDouble(),
           alphaCompression: 1,
-          method: 4,
+          method: 6,
         );
         await service.start(
           videoFile: _source.path,

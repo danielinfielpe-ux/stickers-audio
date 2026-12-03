@@ -332,7 +332,7 @@ Uint8List _transcodeWorker(_TranscodeParams params, TranscodeProgress report) {
     // 3. Scale / Fit onto 512x512 canvas
     final img.Image finalFrame;
     if (params.stretch) {
-      finalFrame = img.copyResize(cropped, width: 512, height: 512, interpolation: img.Interpolation.linear);
+      finalFrame = img.copyResize(cropped, width: 512, height: 512, interpolation: img.Interpolation.cubic);
     } else {
       // Fit within 512x512 with transparent background
       final double scale = min(512.0 / cropped.width, 512.0 / cropped.height);

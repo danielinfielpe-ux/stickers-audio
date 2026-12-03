@@ -58,7 +58,7 @@ jobs:
       - name: Upload AURA APK
         uses: actions/upload-artifact@v4
         with:
-          name: AURA-STICKERS-V1
+          name: AURA-STICKERS-V2-ULTRA-HD
           path: build/app/outputs/flutter-apk/app-release.apk
 
       - name: Calculate APK size difference

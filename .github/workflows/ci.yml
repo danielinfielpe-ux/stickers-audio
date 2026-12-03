@@ -32,6 +32,35 @@ jobs:
         with:
           channel: 'stable'
 
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: android/wa-native/go.mod
+          cache-dependency-path: android/wa-native/go.sum
+
+      - name: Rebuild native WhatsApp library
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          NDK="$SDK/ndk/29.0.14206865"
+          if [ ! -d "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin" ]; then
+            sdkmanager --install 'ndk;29.0.14206865'
+          fi
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          cd android/wa-native
+          go test ./...
+          build_native() {
+            local abi="$1" arch="$2" cc="$3" arm="$4"
+            local out="../app/src/main/jniLibs/$abi/libwa_native.so"
+            mkdir -p "$(dirname "$out")"
+            GOOS=android GOARCH="$arch" GOARM="$arm" CGO_ENABLED=1 CC="$BIN/$cc" CGO_LDFLAGS='-Wl,-z,max-page-size=16384' go build -buildmode=c-shared -trimpath -ldflags='-s -w' -o "$out" .
+            rm -f "${out%.so}.h"
+          }
+          build_native arm64-v8a arm64 aarch64-linux-android24-clang ''
+          build_native armeabi-v7a arm armv7a-linux-androideabi24-clang 7
+          build_native x86_64 amd64 x86_64-linux-android24-clang ''
+
       - name: Install dependencies
         run: flutter pub get
 
@@ -58,7 +87,7 @@ jobs:
       - name: Upload AURA APK
         uses: actions/upload-artifact@v4
         with:
-          name: AURA-STICKERS-V2-ULTRA-HD
+          name: AURA-STICKERS-V3-MAX-QUALITY
           path: build/app/outputs/flutter-apk/app-release.apk
 
       - name: Calculate APK size difference

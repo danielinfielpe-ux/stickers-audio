@@ -96,6 +96,8 @@ class _EditStickerDialogState extends State<EditStickerDialog> {
                 ],
               ),
             ),
+            Text('Tamaño WebP: ${(File(sticker.source).lengthSync() / 1000000).toStringAsFixed(2)} MB', textAlign: TextAlign.center),
+            const SizedBox(height: 8),
             Container(
               decoration: BoxDecoration(borderRadius: BorderRadius.circular(8)),
               clipBehavior: Clip.antiAlias,

@@ -110,6 +110,9 @@ class _EditPageState extends State<EditPage> {
   int _qualityFps = 20;
   int _qualityQ = 85;
   bool _manualMap = false;
+  int _maxImageMb = 1;
+  int get _imageBudget => _maxImageMb * 1000000 - 8192;
+  int get _animationBudget => _maxImageMb == 1 ? SoundEncodingPlanner.maxStickerBytes : _imageBudget;
   int _syncMs = 0;
   StickerFitMode _fitMode = StickerFitMode.independiente;
   int _analysisGen = 0;
@@ -196,7 +199,7 @@ class _EditPageState extends State<EditPage> {
         mediaPath: _source.path,
         fitMode: fitMode,
         audioDurationMs: audioDurationMs,
-        maxBytes: StickerOptionsModel.maxStickerBytes,
+        maxBytes: _imageBudget,
       );
       if (!mounted || gen != _analysisGen) return;
       setState(() {
@@ -343,6 +346,9 @@ class _EditPageState extends State<EditPage> {
       status: StickerOptionStatus.ok, score: 0,
     );
     if (_manualMap && _selectedOption != null) return [_selectedOption!];
+    if (_maxImageMb > 1) {
+      return [make(_qualitySide, _qualityFps), if (_qualityFps > 15) make(_qualitySide, 15), if (_qualityFps > 8) make(_qualitySide, 8)];
+    }
     final fitting = cells.where((c) => c.selectable &&
         c.side <= _qualitySide && c.fps <= _qualityFps &&
         c.fps >= 5).toList();
@@ -387,7 +393,24 @@ class _EditPageState extends State<EditPage> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('AURA V2 · Ajustes del sticker', style: Theme.of(context).textTheme.titleLarge),
+                  Text('AURA V3 · MAX QUALITY', style: Theme.of(context).textTheme.titleLarge),
+                  const SizedBox(height: 12),
+                  const Text('Tamaño máximo de imagen (WebP)'),
+                  Wrap(spacing: 6, children: [
+                    for (final mb in [1, 2, 5, 10, 50])
+                      ChoiceChip(label: Text(mb == 50 ? 'Local 50 MB' : '$mb MB'),
+                        selected: _maxImageMb == mb,
+                        onSelected: (_) {
+                          setState(() { _maxImageMb = mb; _manualMap = false; });
+                          refresh(() {});
+                          _triggerAnalyzeOptions();
+                        }),
+                  ]),
+                  Text(_maxImageMb == 50
+                    ? 'Modo local: hasta 50 MB. El envío directo sigue limitado a 10 MB.'
+                    : _maxImageMb > 1
+                      ? 'Experimental: WhatsApp puede rechazar el sticker. El audio sigue limitado a 1 MB.'
+                      : 'Modo compatible: presupuesto de imagen de 1 MB.'),
                   const SizedBox(height: 12),
                   const Text('Calidad de exportación'),
                   Wrap(spacing: 6, children: [
@@ -1164,7 +1187,7 @@ class _EditPageState extends State<EditPage> {
         fitMode: _audioDraft != null ? _fitMode : StickerFitMode.independiente,
         audioDurationMs: encodedAudio?.durationMs ?? _audioDraft?.selectedDurationMs,
         syncMs: _audioDraft != null ? _syncMs : 0,
-        maxBytes: StickerOptionsModel.maxStickerBytes,
+        maxBytes: _imageBudget,
         packName: widget.pack.title,
         publisher: widget.pack.author,
         emojis: emojis,
@@ -1246,7 +1269,7 @@ class _EditPageState extends State<EditPage> {
         try {
           data = await encodeWebp(image, WebPConfig(quality: _qualityQ.toDouble(), method: 6));
           // Reserve a little room for the metadata added after encoding.
-          for (var q = _qualityQ - 10; data.lengthInBytes > 97000 && q >= 10; q -= 10) {
+          for (var q = _qualityQ - 10; data.lengthInBytes > (encodedAudio != null || _maxImageMb > 1 ? _imageBudget : 97000) && q >= 2; q = q == 2 ? 0 : max(2, q - 10)) {
             data = await encodeWebp(image, WebPConfig(quality: q.toDouble(), method: 6));
           }
         } finally {
@@ -1283,6 +1306,9 @@ class _EditPageState extends State<EditPage> {
         }
       }
 
+      if (data.lengthInBytes > (_maxImageMb * 1000000)) {
+        throw Exception('El sticker supera el límite de $_maxImageMb MB. Reduce los FPS o la duración.');
+      }
       final editorData = EditorData(
         background: _source.path,
         layers: _layers
@@ -1312,8 +1338,10 @@ class _EditPageState extends State<EditPage> {
         );
       }
       if (!context.mounted) return;
+      final messenger = ScaffoldMessenger.maybeOf(context);
       Navigator.of(context).pop();
       Navigator.of(context).pop();
+      messenger?.showSnackBar(SnackBar(content: Text('WebP guardado: ${(data.lengthInBytes / 1000000).toStringAsFixed(2)} MB')));
     } on Exception catch (e) {
       if (mounted) {
         showDialog(
@@ -1380,7 +1408,7 @@ class _EditPageState extends State<EditPage> {
   }
 
   Future<Uint8List> exportAnimatedSticker(RenderRepaintBoundary layers, BuildContext context) async {
-    if (_isWebpVideo && _layers.isEmpty && _cornerRoundness == 0) {
+    if (_isWebpVideo && _layers.isEmpty && _cornerRoundness == 0 && _maxImageMb == 1 && await _source.length() <= _animationBudget) {
       return await _source.readAsBytes();
     }
     final overlay = await renderSticker(layers);
@@ -1413,6 +1441,8 @@ class _EditPageState extends State<EditPage> {
         webpPath: _source.path,
         overlayBytes: await out.readAsBytes(),
         cornerRoundness: _cornerRoundness,
+        maxBytes: _animationBudget,
+        initialQuality: _qualityQ,
         onProgress: (attempt, attempts, progress) {
           if (!mounted) return;
           final l10n = AppLocalizations.of(context)!;
@@ -1426,7 +1456,7 @@ class _EditPageState extends State<EditPage> {
           });
         },
       );
-      if (result.lengthInBytes / 1024 > 500) {
+      if (result.lengthInBytes > _animationBudget) {
         if (!context.mounted) throw Exception();
         showDialog(
           context: context,
@@ -1448,7 +1478,9 @@ class _EditPageState extends State<EditPage> {
 
     // Adaptive FPS/quality planner inspired by whatsapp-sound-sticker-bot (supports up to 60s under 500 KB)
     final double clipSeconds = ((_controller?.value.duration.inMilliseconds ?? 0) / 1000.0).clamp(0.5, 60.0);
-    StickerEncodeSetting? setting = SoundEncodingPlanner.initialSetting(clipSeconds);
+    StickerEncodeSetting? setting = _maxImageMb > 1
+        ? StickerEncodeSetting(fps: _qualityFps, quality: _qualityQ)
+        : SoundEncodingPlanner.initialSetting(clipSeconds);
     const int maxAttempts = 6;
 
     try {
@@ -1501,13 +1533,14 @@ class _EditPageState extends State<EditPage> {
         debugPrint("Exported WebP in ${sw.elapsedMilliseconds}ms (${setting.fps}fps q${setting.quality})");
         data = await output.readAsBytes();
         debugPrint("Output size: ${(data.lengthInBytes / 1024).toStringAsFixed(1)} KiB");
-        if (data.lengthInBytes <= SoundEncodingPlanner.maxStickerBytes) {
+        if (data.lengthInBytes <= _animationBudget) {
           break;
         }
         setting = SoundEncodingPlanner.nextLighterSetting(
           setting,
           actualBytes: data.lengthInBytes,
           durationSeconds: clipSeconds,
+          budgetBytes: _animationBudget,
         );
       }
     } finally {
@@ -1516,7 +1549,7 @@ class _EditPageState extends State<EditPage> {
         await output.delete();
       } catch (_) {}
     }
-    if (data == null || data.lengthInBytes > SoundEncodingPlanner.maxStickerBytes) {
+    if (data == null || data.lengthInBytes > _animationBudget) {
       if (!context.mounted) throw Exception();
       Navigator.of(context).pop();
       showDialog(

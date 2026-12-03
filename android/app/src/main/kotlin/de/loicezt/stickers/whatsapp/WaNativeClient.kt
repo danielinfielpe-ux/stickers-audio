@@ -145,8 +145,8 @@ object WaNativeClient {
                 forceAnimatedForSound = true,
                 durationMs = audioDurationMs.coerceAtLeast(1000)
             )
-            if (taggedWebp.size > 1_000_000) {
-                return mapOf("ok" to false, "error" to "El sticker WebP supera 1 MB (${taggedWebp.size / 1000} KB).")
+            if (taggedWebp.size > 10_000_000) {
+                return mapOf("ok" to false, "error" to "El sticker WebP supera 10 MB (modo local; exporta un archivo más pequeño para enviar) (${taggedWebp.size / 1000} KB).")
             }
 
             val dims = LibWebP().nativeGetInfo(taggedWebp)
@@ -212,6 +212,9 @@ object WaNativeClient {
             exif = exif,
             forceAnimatedForSound = false
         )
+        if (taggedWebp.size > 10_000_000) {
+            return mapOf("ok" to false, "error" to "El sticker supera 10 MB; solo exportación local.")
+        }
         val dims = LibWebP().nativeGetInfo(taggedWebp)
         val side = dims?.getOrNull(0) ?: 512
 

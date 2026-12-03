@@ -31,7 +31,7 @@ class SoundEncodingPlanner {
   static const List<int> fpsLadder = [24, 15, 12, 10, 8, 6, 5, 4, 3, 2];
 
   /// libwebp quality levels from crispest to smallest.
-  static const List<int> qualityLadder = [75, 60, 45, 30, 20, 12, 6, 2];
+  static const List<int> qualityLadder = [100, 90, 85, 75, 60, 45, 30, 20, 12, 6, 2];
 
   /// Minimum quality floors preferred before dropping frame rate further.
   static const List<int> qualityFloors = [30, 12];
@@ -76,8 +76,9 @@ class SoundEncodingPlanner {
     StickerEncodeSetting current, {
     required int actualBytes,
     required double durationSeconds,
+    int budgetBytes = maxStickerBytes,
   }) {
-    final ratio = actualBytes / maxStickerBytes;
+    final ratio = actualBytes / budgetBytes;
 
     // If vastly oversized (> 1.4x limit), drop FPS directly proportional to overshoot when possible
     if (ratio > 1.4) {

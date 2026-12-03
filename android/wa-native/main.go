@@ -27,6 +27,7 @@ import (
 )
 
 const maxMediaBytes = 1_000_000
+const maxStickerBytes = 10_000_000
 
 var nonDigitsRe = regexp.MustCompile(`[^0-9]`)
 
@@ -391,8 +392,8 @@ func WaSendSoundSticker(
 	if err != nil {
 		return errJson(fmt.Sprintf("No se pudo leer el audio: %v", err))
 	}
-	if len(webpBytes) > maxMediaBytes {
-		return errJson(fmt.Sprintf("El sticker supera 1 MB (%d KB)", len(webpBytes)/1000))
+	if len(webpBytes) > maxStickerBytes {
+		return errJson(fmt.Sprintf("El sticker supera 10 MB (%d KB)", len(webpBytes)/1000))
 	}
 	if len(oggBytes) > maxMediaBytes {
 		return errJson(fmt.Sprintf("El audio supera 1 MB (%d KB)", len(oggBytes)/1000))
@@ -451,8 +452,8 @@ func WaSendPlainSticker(
 	if err != nil {
 		return errJson(fmt.Sprintf("No se pudo leer el sticker WebP: %v", err))
 	}
-	if len(webpBytes) > maxMediaBytes {
-		return errJson(fmt.Sprintf("El sticker supera 1 MB (%d KB)", len(webpBytes)/1000))
+	if len(webpBytes) > maxStickerBytes {
+		return errJson(fmt.Sprintf("El sticker supera 10 MB (%d KB)", len(webpBytes)/1000))
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)

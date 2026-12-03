@@ -117,9 +117,11 @@ class GifTranscoder {
     required String webpPath,
     required Uint8List overlayBytes,
     double cornerRoundness = 0,
+    int maxBytes = _maxStickerBytes,
+    int initialQuality = 70,
     TranscodeProgress? onProgress,
   }) async {
-    return _runWithProgress(_transcodeWebpOverlayWorker, _WebpOverlayParams(webpPath, overlayBytes, cornerRoundness), onProgress);
+    return _runWithProgress(_transcodeWebpOverlayWorker, _WebpOverlayParams(webpPath, overlayBytes, cornerRoundness, maxBytes, initialQuality), onProgress);
   }
 
   /// Extracts [count] evenly spaced frames from the GIF, each scaled down so its shorter side
@@ -209,7 +211,9 @@ class _WebpOverlayParams {
   final Uint8List overlayBytes;
 
   final double cornerRoundness;
-  _WebpOverlayParams(this.webpPath, this.overlayBytes, this.cornerRoundness);
+  final int maxBytes;
+  final int initialQuality;
+  _WebpOverlayParams(this.webpPath, this.overlayBytes, this.cornerRoundness, this.maxBytes, this.initialQuality);
 }
 
 Uint8List _transcodeWebpOverlayWorker(_WebpOverlayParams params, TranscodeProgress report) {
@@ -230,11 +234,12 @@ Uint8List _transcodeWebpOverlayWorker(_WebpOverlayParams params, TranscodeProgre
     return bytes;
   }
 
-  const attempts = [
-    _QualitySettings(fpsStep: 1, quality: 70),
-    _QualitySettings(fpsStep: 1, quality: 50),
-    _QualitySettings(fpsStep: 2, quality: 40),
-    _QualitySettings(fpsStep: 3, quality: 30),
+  final attempts = [
+    _QualitySettings(fpsStep: 1, quality: params.initialQuality),
+    _QualitySettings(fpsStep: 1, quality: min(params.initialQuality, 70)),
+    _QualitySettings(fpsStep: 1, quality: min(params.initialQuality, 50)),
+    _QualitySettings(fpsStep: 2, quality: min(params.initialQuality, 40)),
+    _QualitySettings(fpsStep: 3, quality: min(params.initialQuality, 30)),
   ];
 
   return _encodeUnderSizeLimit(attempts, webp.frames, (frame, fpsStep) {
@@ -258,7 +263,7 @@ Uint8List _transcodeWebpOverlayWorker(_WebpOverlayParams params, TranscodeProgre
     final rawDurationMs = frame.frameDuration > 0 ? frame.frameDuration : 100;
     composed.frameDuration = rawDurationMs * fpsStep;
     return composed;
-  }, report);
+  }, report, maxBytes: params.maxBytes);
 }
 
 class _TranscodeParams {
@@ -359,8 +364,9 @@ Uint8List _encodeUnderSizeLimit(
   List<_QualitySettings> attempts,
   List<img.Image> frames,
   img.Image Function(img.Image frame, int fpsStep) buildFrame,
-  TranscodeProgress report,
-) {
+  TranscodeProgress report, {
+  int maxBytes = _maxStickerBytes,
+}) {
   late Uint8List result;
   for (int attempt = 0; attempt < attempts.length; attempt++) {
     final setting = attempts[attempt];
@@ -375,7 +381,7 @@ Uint8List _encodeUnderSizeLimit(
     }
 
     result = _buildAnimatedWebP(encoded);
-    if (result.lengthInBytes <= _maxStickerBytes) break;
+    if (result.lengthInBytes <= maxBytes) break;
   }
   return result;
 }

@@ -1,0 +1,37 @@
+name: Limpieza autorizada de ejecuciones antiguas
+on:
+  push:
+    branches:
+      - 'maintenance/actions-cleanup-dec10'
+    paths:
+      - '.github/workflows/cleanup-completed-runs-dec10.yml'
+permissions:
+  actions: write
+  contents: read
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Eliminar únicamente las ejecuciones completadas autorizadas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          failed=0
+          removed=0
+          for id in 47161126903 47156944166 47156767041 47151096863; do
+            status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq .status) || { echo "No se pudo comprobar $id"; failed=$((failed+1)); continue; }
+            if [ "$status" != completed ] || [ "$id" = "$GITHUB_RUN_ID" ]; then
+              echo "Se conserva $id ($status)"
+              continue
+            fi
+            if gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/runs/$id" --silent; then
+              echo "Eliminada ejecución $id"
+              removed=$((removed+1))
+            else
+              echo "No se pudo eliminar $id"
+              failed=$((failed+1))
+            fi
+          done
+          echo "Eliminadas=$removed Fallos=$failed"
+          test "$failed" -eq 0
